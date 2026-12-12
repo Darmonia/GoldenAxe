@@ -1154,6 +1154,42 @@ public class GoldenAxeGameplayTests
         Assert.That(sounds.Count(s => s == ArcadeSound.BackAttack), Is.EqualTo(1));
     }
 
+    [TestCase(0x86)]
+    [TestCase(Game.CastleKnightPalette)]
+    public void KnightSparksUsePlateColoursAndExpireInFlight(int palette)
+    {
+        var game = new Game(m_areas[0], 0, new Random(0));
+        var hero = game.Hero;
+        var knight = game.Add(ActorKind.Knight, Moves.Knight, palette, 48, hero.X + 43, hero.Z);
+        knight.Facing = -1;
+        knight.Cooldown = 1000;
+        for (var tick = 0; tick < 30 && knight.Health == 48; tick++)
+            game.Tick(new GameInput(Attack: true));
+        var sparks = game.HitFragments.Where(f => f.Spark).ToArray();
+        var plate = m_areas[0].SpritePalette[palette].Skip(1).Take(9).ToArray();
+        Assert.That(sparks.Length, Is.InRange(1, 6));
+        Assert.That(sparks.All(f => plate.Contains(f.Ink) && f.BloodShade < 0), Is.True);
+        Assert.That(sparks.Any(f => f.Vx < 0), Is.True);
+        Assert.That(sparks.Count(f => f.Vx > 0), Is.GreaterThan(sparks.Count(f => f.Vx < 0)));
+        for (var tick = 0; tick < 18; tick++)
+            game.Tick(default);
+        Assert.That(game.HitFragments.Any(f => f.Spark), Is.False);
+        Assert.That(game.HitFragments, Is.Not.Empty);
+    }
+
+    [Test]
+    public void SoldierHitsKeepOrdinaryFragments()
+    {
+        var game = new Game(m_areas[0]);
+        var hero = game.Hero;
+        var enemy = game.Add(ActorKind.Heninger, Moves.Heninger, 0x18, 16, hero.X + 32, hero.Z);
+        enemy.Cooldown = 1000;
+        for (var tick = 0; tick < 30 && enemy.Health == 16; tick++)
+            game.Tick(new GameInput(Attack: true));
+        Assert.That(game.HitFragments, Is.Not.Empty);
+        Assert.That(game.HitFragments.Any(f => f.Spark), Is.False);
+    }
+
     [TestCase(0x2a338)]
     [TestCase(0x2a358)]
     public void BothKnightVariantsSpawnWithFullHealth(int routine)

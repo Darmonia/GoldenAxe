@@ -188,7 +188,7 @@ internal sealed class ArcadeRenderer
             DrawFireballHeatHaze(screen, game);
             GroundFog.Draw(screen, game, m_data.CameraY, tint, effectOpacity);
             foreach (var fragment in game.HitFragments)
-                fragment.Draw(screen, game, m_bloodColors, effectOpacity, grounded: true);
+                fragment.Draw(screen, game, m_bloodColors, effectOpacity, grounded: true, m_data.White, m_emberCore, m_orange);
             foreach (var mark in game.ScorchMarks)
                 mark.Draw(screen, game, effectOpacity);
             DrawContactShadows(screen, game);
@@ -358,7 +358,7 @@ internal sealed class ArcadeRenderer
                 DrawFloorLightningGlow(screen, game, tint, effectOpacity);
             DrawLandingDust(screen, game, dustTints, behind: false);
             foreach (var fragment in game.HitFragments)
-                fragment.Draw(screen, game, m_bloodColors, effectOpacity, grounded: false);
+                fragment.Draw(screen, game, m_bloodColors, effectOpacity, grounded: false, m_data.White, m_emberCore, m_orange);
             if (game.MagicTick < 0)
                 PotionSparkles.DrawBursts(screen, game, m_lightBlue, m_data.White, effectOpacity);
         }
