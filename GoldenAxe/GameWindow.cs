@@ -20,6 +20,7 @@ internal sealed class GameWindow : Window
         new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
     private readonly Image m_image;
     private readonly GameBackdrop m_backdrop = new();
+    private readonly Cursor m_hiddenCursor = new(StandardCursorType.None);
     private WindowState m_windowedState;
     private bool m_fullscreenKeyHeld;
     private readonly Campaign m_campaign;
@@ -38,6 +39,11 @@ internal sealed class GameWindow : Window
         m_image = new Image { Source = m_bitmap, Stretch = Stretch.Uniform };
         RenderOptions.SetBitmapInterpolationMode(m_image, BitmapInterpolationMode.None);
         Content = new Grid { ClipToBounds = true, Children = { m_backdrop, m_image } };
+        PropertyChanged += (_, change) =>
+        {
+            if (change.Property == WindowStateProperty)
+                Cursor = WindowState == WindowState.FullScreen ? m_hiddenCursor : null;
+        };
         m_campaign = new Campaign(sound);
         m_timer.Tick += (_, _) => UpdateFrame();
         Opened += (_, _) =>
@@ -58,6 +64,7 @@ internal sealed class GameWindow : Window
             m_campaign.Dispose();
             m_bitmap.Dispose();
             m_backdrop.Dispose();
+            m_hiddenCursor.Dispose();
         };
     }
 
