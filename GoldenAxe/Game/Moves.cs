@@ -21,6 +21,7 @@ internal sealed record Moves(int Idle, int Walk, int WalkUp, int Run, int[] Atta
 {
     public double WalkSpeed { get; init; } = 0.7;
     public double RunSpeed { get; init; } = 2.75;
+    public int OpeningHitRecovery { get; init; }
     public int FollowUpHurt { get; init; }
     public int Collapse => Idle switch
     {
@@ -37,11 +38,12 @@ internal sealed record Moves(int Idle, int Walk, int WalkUp, int Run, int[] Atta
 
     public static readonly Moves Ax = new(0xdfea, 0xe03e, 0xe092, 0xe0e6, [0xe13a, 0xe25e, 0xe38c, 0xe416], 0xe634, 0xe700, 0xe80c, 0xe598, 0xe5e0);
     public static readonly Moves Heninger = new(0x199e0, 0x19a04, 0x19aac, 0x19ba8, [0x19bfc, 0x19d20, 0x19d9a], 0x19efe, 0x19fca, 0x1a02a, Dash: 0x19e24)
-        { WalkSpeed = 0.5, RunSpeed = 4, FollowUpHurt = 0x19f2e };
+        { WalkSpeed = 0.5, RunSpeed = 4, OpeningHitRecovery = 0x19ca6, FollowUpHurt = 0x19f2e };
     public static readonly Moves Longmoan = new(0x1d522, 0x1d546, 0x1d5ee, 0x1d6ea, [0x1d73e, 0x1d8a2, 0x1d90c], 0x1da80, 0x1db4c, 0x1dbac, JumpAttack: 0x1da06)
-        { WalkSpeed = 0.5, RunSpeed = 4, FollowUpHurt = 0x1dab0 };
+        { WalkSpeed = 0.5, RunSpeed = 4, OpeningHitRecovery = 0x1d808, FollowUpHurt = 0x1dab0 };
     public const int BrotherAttackRun = 0x28f12;
     public const int BrotherChargeImpact = 0x291a2;
+    public const int KnightThrow = 0x2af1a;
     public const int KnightOverheadSwing = 0x2ae60;
     public static readonly Moves Brother = new(0x28daa, 0x28dce, 0x28e46, 0x28ebe, [0x28f66, 0x28fc6, 0x29090], 0x291ba, 0x29256, 0x292b6);
     public static readonly Moves Thief = new(0x1873a, 0x1876a, 0x1876a, 0x1876a, [], 0x189aa, 0x189aa, 0x18a3a);
@@ -50,7 +52,7 @@ internal sealed record Moves(int Idle, int Walk, int WalkUp, int Run, int[] Atta
     public static readonly Moves Chicken = new(0x2c244, 0x2beee, 0x2beee, 0x2beee, [], 0x2be1e, 0x2be1e, 0x2be1e);
     public static readonly Moves AxChicken = new(0xf12a, 0xf144, 0xf1d8, 0xf26c, [0xf2b6], 0xf330, 0xf330, 0xf12a, 0xf35a);
     public static readonly Moves EnemyChicken = new(0x2bd70, 0x2bd8a, 0x2be5a, 0x2bf74, [0x2bffa], 0x2c0d4, 0x2c0d4, 0x2bd70);
-    public static readonly Moves Amazon = new(0x224ba, 0x224de, 0x22586, 0x2262e, [0x226d6, 0x22760], 0x2282a, 0x228ea, 0x2294a, 0x227e2, Dash: 0x227ca) { WalkSpeed = 1 };
+    public static readonly Moves Amazon = new(0x224ba, 0x224de, 0x22586, 0x2262e, [0x226d6, 0x22760], 0x2282a, 0x228ea, 0x2294a, 0x227e2, Dash: 0x227ca) { WalkSpeed = 0.75 };
     public static readonly Moves FastLongmoan = new(0x1e8fc, 0x1e920, 0x1e9c8, 0x1ea70, [0x1eb18, 0x1ec7c, 0x1ece6], 0x1ee5a, 0x1ef26, 0x1ef86, 0x1ed98, 0x1ede0)
         { WalkSpeed = 1, RunSpeed = 3 };
     public static readonly Moves BlueDragon = new(0x2f5e4, 0x2f29c, 0x2f29c, 0x2f29c, [], 0x2f1cc, 0x2f1cc, 0x2f1cc);
@@ -59,7 +61,9 @@ internal sealed record Moves(int Idle, int Walk, int WalkUp, int Run, int[] Atta
     public static readonly Moves LongmoanChicken = new(0x2dedc, 0x2def6, 0x2dfc6, 0x2e0e0, [0x2e166], 0x2e240, 0x2e240, 0x2dedc);
     public static readonly Moves HeningerDragon = new(0x2f11e, 0x2f138, 0x2f208, 0x2f322, [0x2f3a8], 0x2f49a, 0x2f49a, 0x2f11e);
     public static readonly Moves LongmoanDragon = new(0x312ae, 0x312c8, 0x31398, 0x314b2, [0x31538], 0x3162a, 0x3162a, 0x312ae);
-    public static readonly Moves Skeleton = new(0x24a54, 0x24a6c, 0x24b14, 0x24bbc, [0x24c64, 0x24d68, 0x24eb6], 0x251ca, 0x2528a, 0x252ea, 0x2508e, 0x250d6);
+    public static readonly Moves Skeleton = new(0x24a54, 0x24a6c, 0x24b14, 0x24bbc, [0x24c64, 0x24d68, 0x24eb6], 0x251ca, 0x2528a, 0x252ea, 0x2508e, 0x250d6, 0x25076) { WalkSpeed = 1, RunSpeed = 3.5 };
+    public static readonly Moves ArmouredSkeleton = new(0x26220, 0x26238, 0x262e0, 0x263dc,
+        [0x26430, 0x26534, 0x26682], 0x26996, 0x26a0e, 0x26a56, 0x2685a, 0x268a2, 0x26842) { WalkSpeed = 1.5, RunSpeed = 3.5 };
     public static readonly Moves DeathAdder = new(0x35c58, 0x35c70, 0x35d18, 0x35dc0, [0x35e14], 0x35f20, 0x35fe0, 0x36028);
     public const int DeathAdderCast = 0x35e9e;
     public const int LightningDescent = 0x36108;

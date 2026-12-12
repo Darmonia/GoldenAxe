@@ -38,6 +38,7 @@ internal sealed class Fighter
     public int SpawnParameter;
     public bool WaitingUnderMound => State == FighterState.Emerging && SpawnParameter != 0;
     public double ChargeAttackX;
+    public bool ChargeJump;
     public int NextChuckleAge = -1;
     public SpawnDefinition EntranceDoor;
     public int PetrifiedTick;

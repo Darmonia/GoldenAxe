@@ -46,6 +46,7 @@ internal sealed class Game
     private const int DoorInteriorDepth = 24;
     internal const int DoorCloseStart = DoorRevealEnd + 40;
     internal const int DoorEntranceDuration = DoorCloseStart + StageFiveDoorOpeningTicks;
+    private const int BrotherHammerReach = 66;
     private const int BrotherChuckleTicks = 100;
     internal const int LightningPalette = 0x61;
     internal const int LightningTrailPalette = 0x60;
@@ -454,7 +455,8 @@ internal sealed class Game
             actor.Flash = Math.Max(0, actor.Flash - 1);
             if (actor.HitTimer > 0 && --actor.HitTimer == 0)
                 actor.Hits = 0;
-            if (actor.ComboTimer > 0 && --actor.ComboTimer == 0)
+            // An enemy only needs to start the next swing before the combo expires.
+            if (actor.ComboTimer > 0 && !(actor.IsEnemy && actor.State == FighterState.Attacking) && --actor.ComboTimer == 0)
                 actor.Combo = 0;
             if (actor.Kind == ActorKind.Fireball)
             {
@@ -617,9 +619,9 @@ internal sealed class Game
             case 0x1b454: SpawnClayEnemy(ActorKind.Heninger, Moves.StrongHeninger, ClayHeningerPalette, spawn); break;
             case 0x20414: SpawnClayEnemy(ActorKind.Longmoan, Moves.StrongLongmoan, ClayLongmoanPalette, spawn); break;
             case 0x23bda: SpawnSkeletonMound(spawn); break;
-            case 0x2536e: Add(ActorKind.Skeleton, Moves.Skeleton, 0x6f, 24, spawn.X, spawn.Z, spawn.Parameter); break;
+            case 0x2536e: Add(ActorKind.Skeleton, Moves.ArmouredSkeleton, 0x6f, 24, spawn.X, spawn.Z, spawn.Parameter); break;
             case 0x2538a: SpawnSkeletonMound(spawn); break;
-            case 0x25352: Add(ActorKind.Skeleton, Moves.Skeleton, 0x70, 40, spawn.X, spawn.Z, spawn.Parameter); break;
+            case 0x25352: Add(ActorKind.Skeleton, Moves.ArmouredSkeleton, 0x70, 40, spawn.X, spawn.Z, spawn.Parameter); break;
             case 0x2a338: Add(ActorKind.Knight, Moves.Knight, CastleKnightPalette, 48, spawn.X, spawn.Z, spawn.Parameter); break;
             case 0x29364: AddBadBrother(spawn, 0x39, 48).SpawnParameter = spawn.Parameter; break;
             case 0x1a0a8: Add(ActorKind.Heninger, Moves.Heninger, 0x1a, 16, spawn.X, spawn.Z, spawn.Parameter); break;
@@ -630,7 +632,7 @@ internal sealed class Game
             case 0x2f60a: case 0x2f61c: case 0x306aa: SpawnMount(ActorKind.BlueDragon, spawn); break;
             case 0x317b8: SpawnMount(ActorKind.RedDragon, spawn); break;
             case 0x2a358:
-                var knight = Add(ActorKind.Knight, Moves.Knight, 0x86, 32, spawn.X, spawn.Z);
+                var knight = Add(ActorKind.Knight, Moves.Knight, 0x86, 48, spawn.X, spawn.Z);
                 EnterDoor(knight, spawn);
                 break;
             case 0x18b50: Add(ActorKind.Heninger, Moves.Heninger, 0x1d, 16, spawn.X, spawn.Z, spawn.Parameter); break;
@@ -745,7 +747,7 @@ internal sealed class Game
     private void SpawnSkeletonMound(SpawnDefinition spawn)
     {
         var castle = spawn.Routine == 0x2538a;
-        var skeleton = Add(ActorKind.Skeleton, Moves.Skeleton, castle ? 0x6f : EagleSkeletonPalette,
+        var skeleton = Add(ActorKind.Skeleton, castle ? Moves.ArmouredSkeleton : Moves.Skeleton, castle ? 0x6f : EagleSkeletonPalette,
             castle ? 24 : 16, spawn.X, spawn.Z);
         // Only authored rise spawns use cracks; the final castle guards arrive standing.
         if (!IsSkeletonMound(spawn) || !m_data.Spawns.Contains(spawn))
@@ -1070,9 +1072,13 @@ internal sealed class Game
         var attackRange = actor.Kind switch
         {
             ActorKind.RedDragon => 146,
+            ActorKind.BadBrother => BrotherHammerReach,
             ActorKind.BlueDragon => 76,
             ActorKind.Chicken or ActorKind.DeathAdder => 48,
-            ActorKind.Amazon or ActorKind.Skeleton => 36,
+            ActorKind.Knight => 94,
+            ActorKind.Amazon => 58,
+            ActorKind.Skeleton => 59,
+            ActorKind.Longmoan when actor.Moves == Moves.Longmoan => 46,
             _ => 44
         };
         var phaseMask = actor.Kind is ActorKind.Amazon or ActorKind.Skeleton or ActorKind.Knight or ActorKind.DeathAdder ? 3 : 7;
@@ -1084,6 +1090,10 @@ internal sealed class Game
                 actor.Facing = Math.Sign(dx);
             return new GameInput(Attack: true);
         }
+
+        // Keep the opening soldiers planted between blows while the target remains in reach.
+        if (actor.Moves.OpeningHitRecovery != 0 && actor.Combo != 0 && sameSide && aligned && Math.Abs(dx) <= attackRange)
+            return default;
 
         // Unassigned enemies approach with room for the pair in front.
         var reach = side == 0 ? slotDistance + 8 : Math.Min(slotDistance - 8, attackRange - 4);
@@ -1131,17 +1141,20 @@ internal sealed class Game
         return true;
     }
 
+    private static bool InHammerRange(Fighter brother, Fighter target) =>
+        Math.Abs(target.X - brother.X) <= BrotherHammerReach && Math.Abs(target.Z - brother.Z) < 7 &&
+        Math.Abs(target.Y - brother.Y) <= 12;
+
     private bool TryStartBrotherChuckle(Fighter actor, Fighter target, double dx, double dz)
     {
         if (actor.NextChuckleAge < 0 || actor.Age < actor.NextChuckleAge || !actor.IsFree ||
-            actor.FlankSide != 0 || Hero.Health <= 0 || Math.Abs(target.Y - actor.Y) > 12 ||
+            actor.FlankSide != 0 || Hero.Health <= 0 || InHammerRange(actor, target) || Math.Abs(target.Y - actor.Y) > 12 ||
             Project(actor.X, actor.Z, actor.Y) is not { X: >= 20 and <= 300, Y: >= 64 and <= 220 })
             return false;
 
         // Start with the standing laugh. Later pauses depend on spacing and alternate between brothers.
         if (actor.NextChuckleAge != 0 &&
             (Math.Abs(dx) > 104 || Math.Abs(dz) > 32 ||
-             actor.Cooldown == 0 && Math.Abs(dx) < 44 && Math.Abs(dz) < 6 ||
              Actors.Any(other => other.State == FighterState.Chuckling)))
             return false;
 
@@ -1206,13 +1219,19 @@ internal sealed class Game
             Math.Abs(target.Y - actor.Y) > 8 || Project(actor.X, actor.Z, actor.Y).X is < 16 or > 304)
             return null;
 
-        var leap = actor.Moves.Dash == 0;
-        var attackRange = leap ? 85 : 48;
+        var skeleton = actor.Kind == ActorKind.Skeleton;
         if (soldier)
         {
             // The attack slot is 40 pixels from the target. Start 96 pixels outside it.
             if (!running && (distance < 136 || Math.Abs(actor.X - (Progress + 160)) >= 128))
                 return null;
+        }
+        else if (skeleton)
+        {
+            if (!running && distance < 112)
+                return null;
+            if (!running)
+                actor.ChargeJump = distance < 150;
         }
         else if (distance < 32 || !running && (distance < 140 || target.State != FighterState.Idle || target.StateTicks < 36))
             return null;
@@ -1226,6 +1245,8 @@ internal sealed class Game
         var direction = committed ? Math.Sign(actor.Vx) : Math.Sign(dx);
         if (soldier && !running)
             actor.ChargeAttackX = target.X - direction * 96;
+        var leap = actor.Moves.Dash == 0 || skeleton && actor.ChargeJump;
+        var attackRange = leap ? 85 : 48;
         var attack = running && Math.Abs(actor.Vx) >= 2 &&
             (soldier ? (actor.ChargeAttackX - actor.X) * direction <= 0 : distance <= attackRange);
         var pathLength = attack && leap ? distance + 16 : Math.Min(distance, 48);
@@ -1295,7 +1316,7 @@ internal sealed class Game
                 return;
             case FighterState.Chuckling:
                 actor.Animation.Tick();
-                if (actor.StateTicks >= BrotherChuckleTicks)
+                if (actor.StateTicks >= BrotherChuckleTicks || InHammerRange(actor, Hero.Mount ?? Hero))
                     actor.SetState(FighterState.Idle, actor.Moves.Idle);
                 return;
             case FighterState.Entering when actor.Moves == Moves.StrongHeninger || actor.Moves == Moves.StrongLongmoan:
@@ -1348,7 +1369,10 @@ internal sealed class Game
                 UpdateGrab(actor);
                 return;
             case FighterState.Throwing:
-                UpdateThrow(actor);
+                if (actor.Kind == ActorKind.Knight)
+                    UpdateKnightThrow(actor);
+                else
+                    UpdateThrow(actor);
                 return;
             case FighterState.Hurt:
                 actor.Animation.Tick();
@@ -1368,11 +1392,19 @@ internal sealed class Game
                 actor.Vy += 0.25;
                 if (FellIntoPit(actor))
                     return;
-                if (actor.StateTicks % 8 == 0)
+                var thrownByKnight = actor == Hero && actor.Animation.Address == Character.ThrownByKnight;
+                if (thrownByKnight)
+                    actor.Animation.Tick();
+                else if (actor.StateTicks % 8 == 0)
                     actor.Animation.Seek(Math.Min(actor.Animation.Index + 1, actor.Animation.Steps.Length - 2));
                 var knockdownFloor = Ground(actor.X, actor.Z);
                 if (knockdownFloor < 5248 && actor.Y >= knockdownFloor)
                 {
+                    if (thrownByKnight)
+                    {
+                        Damage(actor, m_data.Attacks[Moves.KnightThrow][1]);
+                        EmitSound(actor.Health == 0 ? DeathVoice(actor) : ArcadeSound.CrushingBlow, actor);
+                    }
                     actor.Y = knockdownFloor;
                     actor.Animation.Seek(actor.Animation.Steps.Length - 1);
                     LandKnockdown(actor);
@@ -1496,15 +1528,24 @@ internal sealed class Game
                 }
                 if (actor.Kind != ActorKind.Knight)
                     ResolveAttack(actor);
+                // On contact the opening soldiers switch to the shorter follow-through
+                // at the matching impact pose, keeping their current swing and hit list.
+                if (actor.Connected && actor.Moves.OpeningHitRecovery != 0 && actor.Animation.Address == actor.Moves.Attacks[0])
+                {
+                    var step = actor.Animation.Index;
+                    actor.Animation.Play(actor.Moves.OpeningHitRecovery);
+                    actor.Animation.Seek(step);
+                }
                 var attackFinished = actor.Animation.Tick();
                 if (actor.Kind == ActorKind.Knight && !attackFinished)
                     ResolveAttack(actor);
                 if (attackFinished)
                 {
                     actor.ComboTimer = 40;
-                    actor.Combo = actor.Connected ? (actor.Combo + 1) % actor.Moves.Attacks.Length : 0;
+                    actor.Combo = actor.Connected && actor.Kind is not (ActorKind.BadBrother or ActorKind.Knight)
+                        ? (actor.Combo + 1) % actor.Moves.Attacks.Length : 0;
                     actor.SetState(FighterState.Idle, actor.Moves.Idle);
-                    actor.Cooldown = actor == Hero || actor.Rider == Hero ? 0 : 45;
+                    actor.Cooldown = actor == Hero || actor.Rider == Hero || actor.Combo != 0 ? 0 : 45;
                 }
                 return;
             case FighterState.Dashing:
@@ -1672,7 +1713,27 @@ internal sealed class Game
                 EmitSound(ArcadeSound.AttackGrunt, actor);
             actor.Connected = false;
             actor.FlameStarted = false;
-            actor.SetState(FighterState.Attacking, actor.Moves.Attacks[actor.Combo % actor.Moves.Attacks.Length], true);
+            var distance = Math.Abs((Hero.Mount ?? Hero).X - actor.X);
+            if (actor.Kind == ActorKind.Knight && actor.Combo == 0 && distance <= 32 &&
+                Hero.Vulnerable && Hero.Victim == null && (Hero.IsFree || Hero.State is FighterState.Hurt or FighterState.Attacking))
+            {
+                StartKnightThrow(actor);
+                return;
+            }
+            if (actor.Kind == ActorKind.Skeleton && actor.Combo == 0 && distance is >= 12 and <= 30)
+            {
+                actor.Cooldown = 60;
+                actor.Vx = 0;
+                actor.SetState(FighterState.Crouching, actor.Moves.JumpAttack);
+                return;
+            }
+            // The brothers choose a single hammer blow by distance.
+            var swing = actor.Kind == ActorKind.BadBrother
+                ? distance switch { < 32 => 0, <= 40 => 1, _ => 2 }
+                : actor.Combo % actor.Moves.Attacks.Length;
+            if (actor.Kind == ActorKind.Knight && distance >= 52)
+                swing = 1;
+            actor.SetState(FighterState.Attacking, actor.Moves.Attacks[swing], true);
             if (actor.Kind == ActorKind.Knight)
                 actor.Animation.Seek(1);
             return;
@@ -1690,7 +1751,6 @@ internal sealed class Game
         {
             ActorKind.BadBrother => 0.5,
             ActorKind.Knight or ActorKind.DeathAdder => 1,
-            ActorKind.Skeleton => 2,
             _ => actor.Moves.WalkSpeed
         };
         var run = (actor == Hero || actor.IsEnemy || actor.Rider != null) && input.Run && input.X != 0 && ((actor != Hero && actor.Rider == null) || input.Z == 0);
@@ -1977,6 +2037,45 @@ internal sealed class Game
             _ => Moves.EnemyChicken
         };
         beast.SetState(FighterState.Idle, beast.Moves.Idle);
+    }
+
+    private void StartKnightThrow(Fighter knight)
+    {
+        knight.Victim = Hero;
+        knight.SetState(FighterState.Throwing, Moves.KnightThrow, true);
+        Hero.HeldBy = knight;
+        Hero.Facing = -knight.Facing;
+        Hero.X = knight.X;
+        Hero.Z = knight.Z + 2;
+        Hero.Y = knight.Y;
+        Hero.SetState(FighterState.Held, Character.ThrownByKnight);
+    }
+
+    private void UpdateKnightThrow(Fighter knight)
+    {
+        var finished = knight.Animation.Tick();
+        if (knight.Victim != null)
+        {
+            Hero.Animation.Tick();
+            // Release at the top of the lift. Damage is applied on landing.
+            if (Hero.Animation.Index == 3)
+            {
+                knight.Victim = null;
+                Hero.HeldBy = null;
+                Hero.Hits = 0;
+                Hero.X += knight.Facing * 24;
+                Hero.Y -= 104;
+                Hero.Vx = knight.Facing * 0.5;
+                Hero.Vy = -4.25;
+                Hero.SetState(FighterState.Flying);
+                Hero.Animation.Seek(4);
+            }
+        }
+        if (finished)
+        {
+            knight.SetState(FighterState.Idle, knight.Moves.Idle);
+            knight.Cooldown = 45;
+        }
     }
 
     private bool TryGrab(Fighter actor)

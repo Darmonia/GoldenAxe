@@ -43,8 +43,9 @@ internal sealed class Animation
 
     private static int FirstAttackStep(int address, AnimationStep[] steps)
     {
-        // Set-6 starts these ground swings at step one even though the setup pose is only ten ticks long.
-        var startsAtStepOne = address is 0x19bfc or 0x1d73e or 0x226d6 or 0x24c64;
+        // Set-6 starts these ground swings at step one after the setup pose.
+        var startsAtStepOne = address is 0x19bfc or 0x19d9a or 0x1d73e or 0x1d90c or 0x226d6 or 0x22760 or
+            0x24c64 or 0x24eb6 or 0x26430 or 0x26682 or 0x28fc6 or 0x29090;
         return steps.Length > 1 && (startsAtStepOne || steps[0].Duration >= 30) ? 1 : 0;
     }
 

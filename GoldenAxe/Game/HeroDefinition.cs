@@ -20,6 +20,8 @@ internal sealed record HeroDefinition(string Name, string MagicKey, int Palette,
     public int PotionCapacity => MagicThresholds[^1];
     public int GetMagicLevel(int potions) => Array.FindLastIndex(MagicThresholds, threshold => threshold <= potions) + 1;
 
+    public int ThrownByKnight => MagicKey switch { "ax" => 0xe760, "tyris" => 0x1201e, _ => 0x1581a };
+
     public int SleepFrame => MagicKey switch { "ax" => 830, "tyris" => 831, _ => 832 };
 
     public Moves DragonMoves => MagicKey switch
