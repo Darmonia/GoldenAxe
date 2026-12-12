@@ -2880,15 +2880,18 @@ public class GoldenAxeGameplayTests
             enemy.Cooldown = 10000;
         game.Tick(new GameInput(X: 1, Run: true, Attack: true));
         Assert.That(beast.State, Is.EqualTo(FighterState.Dashing));
-        var chargeFrame = kind == ActorKind.Chicken ? 200 : 634;
+        var riderFrames = kind == ActorKind.Chicken ? new[] { 282, 390, 945 } : new[] { 282, 390, 944 };
+        var leadInFrames = new[] { 281, 391, 945 };
         for (var tick = 0; tick < 35; tick++)
         {
-            if (tick < 18)
+            if (tick < 23)
             {
-                Assert.That(beast.Animation.Address, Is.EqualTo(beast.Moves.Jump));
-                Assert.That(beast.Animation.Current.Frame, Is.EqualTo(chargeFrame));
-                Assert.That(beast.Animation.Index, Is.Zero, "Hold the paired bracing pose without advancing into the airborne frames.");
-                Assert.That(data.Riders.ContainsKey(beast.Animation.Address), Is.True);
+                var leadIn = kind == ActorKind.Chicken && tick < 8;
+                var frame = kind == ActorKind.Chicken ? (leadIn ? 200 : 202) : 636;
+                Assert.That(beast.Animation.Address, Is.EqualTo(beast.Moves.Dash));
+                Assert.That(beast.Animation.Current.Frame, Is.EqualTo(frame));
+                var rider = data.Riders[beast.Animation.Address][beast.Animation.Index];
+                Assert.That(rider[0], Is.EqualTo(leadIn ? leadInFrames[character] : riderFrames[character]));
                 Assert.That(beast.Y, Is.EqualTo(game.Ground(beast.X, beast.Z)), "A mounted barge stays grounded.");
             }
             game.Tick(default);

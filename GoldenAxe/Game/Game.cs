@@ -1556,12 +1556,10 @@ internal sealed class Game
                 Move(actor, advancing ? actor.Facing * BargeSpeed : 0, 0);
                 if (actor.IsMount)
                 {
-                    // Reuse the paired beast/rider take-off pose as a grounded charge brace.
-                    // This is a native presentation choice pending mounted-charge MAME verification.
-                    if (actor.Moves.Jump == 0)
-                        actor.Animation.Tick();
-                    else if (actor.StateTicks == travelTicks + 1)
+                    if (actor.Moves.Dash != 0 && !advancing)
                         actor.Animation.Play(actor.Moves.Idle);
+                    else
+                        actor.Animation.Tick();
                     var chargeFloor = Ground(actor.X, actor.Z);
                     if (ridingOnGround && chargeFloor - actor.Y > 12)
                     {
@@ -1685,7 +1683,10 @@ internal sealed class Game
                 actor.Vy = 0;
                 actor.Connected = false;
                 actor.Struck.Clear();
-                actor.SetState(FighterState.Dashing, actor.Moves.Jump != 0 ? actor.Moves.Jump : actor.Moves.Run);
+                actor.SetState(FighterState.Dashing, actor.Moves.Dash != 0 ? actor.Moves.Dash : actor.Moves.Run);
+                // The chicken starts at the eight-tick lead-in, then wraps to the held charge pose.
+                if (actor.Kind == ActorKind.Chicken && actor.Moves.Dash != 0)
+                    actor.Animation.Seek(1);
                 return;
             }
             if (actor.IsEnemy && input.Run)
@@ -2239,7 +2240,7 @@ internal sealed class Game
     private void ResolveAttack(Fighter actor)
     {
         var mountedCharge = actor.IsMount && actor.State == FighterState.Dashing;
-        // No separate beast-charge script is mapped: use a body impact while its run poses play.
+        // Mounted charges use body impact throughout the advancing phase.
         var attack = mountedCharge ? new[] { 5, 4, 0, 8, 44, -42, 0 } : m_data.Attacks.GetValueOrDefault(actor.Animation.Address);
         if (attack == null || !mountedCharge && actor.Animation.Index != attack[2])
             return;
