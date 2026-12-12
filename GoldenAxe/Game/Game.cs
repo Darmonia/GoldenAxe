@@ -1436,7 +1436,6 @@ internal sealed class Game
                     }
                     Lives--;
                     actor.Health = MaxHeroHealth;
-                    Potions = 1;
                     actor.Vx = actor.Vy = 0;
                     actor.Facing = 1;
                     actor.X = Progress + 70;
@@ -1658,7 +1657,7 @@ internal sealed class Game
                     actor.SetState(FighterState.Dashing, actor.Moves.Dash);
                 return;
             }
-            if (actor == Hero && input.Run && Math.Abs(actor.Vx) >= 3)
+            if (actor == Hero && input.Run && input.X != 0 && input.Z == 0)
             {
                 actor.Vy = -2.6;
                 actor.SetState(FighterState.Dashing, Character.Dash);

@@ -1550,11 +1550,13 @@ public class GoldenAxeGameplayTests
         Assert.That(fireball.IsGone, Is.True);
     }
 
-    [Test]
-    public void MissingBridgeJumpCostsLifeAndRespawnsOnSafeGround()
+    [TestCase(0)]
+    [TestCase(3)]
+    public void MissingBridgeJumpCostsLifeAndRespawnsOnSafeGround(int potions)
     {
         var game = new Game(m_areas[2], 2);
         AdvanceTo(game, 4625);
+        typeof(Game).GetProperty(nameof(Game.Potions))!.SetValue(game, potions);
         game.Hero.X = 4810;
         game.Hero.Z = 4184;
         game.Hero.Y = 4896;
@@ -1564,9 +1566,22 @@ public class GoldenAxeGameplayTests
         for (var tick = 0; tick < 240 && game.Lives == 2; tick++)
             game.Tick(default);
         Assert.That(game.Lives, Is.EqualTo(1));
+        Assert.That(game.Potions, Is.EqualTo(potions));
         Assert.That(game.Hero.Health, Is.EqualTo(Game.MaxHeroHealth));
         Assert.That(game.Ground(game.Hero.X, game.Hero.Z), Is.LessThan(5248));
         Assert.That(game.GameOver, Is.False);
+    }
+
+    [Test]
+    public void AttackOnSecondTapImmediatelyStartsDash([Values(-1, 1)] int direction, [Range(0, 2)] int character)
+    {
+        var game = new Game(m_areas[0], character);
+        game.Tick(new GameInput(X: direction));
+        game.Tick(default);
+        game.Tick(new GameInput(X: direction, Run: true, Attack: true));
+        Assert.That(game.Hero.State, Is.EqualTo(FighterState.Dashing));
+        Assert.That(game.Hero.Animation.Address, Is.EqualTo(game.Character.Dash));
+        Assert.That(game.Hero.Facing, Is.EqualTo(direction));
     }
 
     [Test]
@@ -3182,7 +3197,7 @@ public class GoldenAxeGameplayTests
     [TestCase(0)]
     [TestCase(1)]
     [TestCase(2)]
-    public void SpawnFacesRightAndGivesOnePotionButAreaTransitionPreservesInventory(int character)
+    public void OnlyANewGameGrantsTheStartingPotion(int character)
     {
         var game = new Game(m_areas[0], character);
         Assert.That(game.Potions, Is.EqualTo(1));
@@ -3201,7 +3216,7 @@ public class GoldenAxeGameplayTests
             game.Tick(default);
         Assert.That(game.Hero.Health, Is.EqualTo(Game.MaxHeroHealth));
         Assert.That(game.Lives, Is.EqualTo(1));
-        Assert.That(game.Potions, Is.EqualTo(1));
+        Assert.That(game.Potions, Is.Zero);
         Assert.That(game.Hero.Facing, Is.EqualTo(1));
     }
 
