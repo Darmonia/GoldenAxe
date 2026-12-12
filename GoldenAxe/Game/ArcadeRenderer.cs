@@ -1825,7 +1825,7 @@ internal sealed class ArcadeRenderer
     }
 
     // Resolve midpoint ties consistently as the camera moves between even and odd pixels.
-    private static int SnapSpriteCoordinate(double coordinate) => (int)Math.Floor(coordinate + 0.5);
+    internal static int SnapSpriteCoordinate(double coordinate) => (int)Math.Floor(coordinate + 0.5);
 
     private bool IsSilhouetteEdge(SpriteFrame frame, int x, int y, int offset)
     {

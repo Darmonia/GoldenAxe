@@ -47,8 +47,8 @@ internal sealed class ScorchMark(int flameId, double worldX, double z, double gr
     public void Draw(PixelScreenData screen, Game game, byte effectOpacity)
     {
         var point = game.ProjectView(worldX, z, ground);
-        var left = (int)Math.Round(point.X) - 32;
-        var top = (int)Math.Round(point.Y) - 10;
+        var left = ArcadeRenderer.SnapSpriteCoordinate(point.X) - 32;
+        var top = ArcadeRenderer.SnapSpriteCoordinate(point.Y) - 10;
         var scale = Opacity(game.TickCount) * effectOpacity / 255;
         for (var y = Math.Max(0, -top); y < Math.Min(m_mask.GetLength(0), screen.Height - top); y++)
         for (var x = Math.Max(0, -left); x < Math.Min(m_mask.GetLength(1), screen.Width - left); x++)

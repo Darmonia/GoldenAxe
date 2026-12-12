@@ -1699,6 +1699,38 @@ public class GoldenAxeGameplayTests
         Assert.That(EagleFeathers.IsVisible(game), Is.False);
     }
 
+    [TestCase(0, 1)]
+    [TestCase(1, 0)]
+    [TestCase(-1, -1)]
+    public void ScorchPixelsMoveWithTheFloorAtHalfPixelPositions(int dx, int dy)
+    {
+        var data = m_areas[0];
+        var game = new Game(data);
+        var screen = new PixelScreenData(ArcadeData.Width, ArcadeData.Height, data.Palette);
+        // Both projected coordinates end in .5, where rounding to even alternates as the camera moves.
+        var mark = new ScorchMark(17, 4248.5, 4224.5, 4128);
+
+        int[] Draw(int x, int y)
+        {
+            game.ViewCamera.Reset(x, y);
+            screen.Clear(data.White);
+            mark.Draw(screen, game, 255);
+            var pixels = new int[screen.Width * screen.Height];
+            screen.CopyToBgra(pixels);
+            return pixels;
+        }
+
+        var original = Draw(0, 0);
+        Assert.That(original.Any(pixel => pixel != original[0]), Is.True);
+        var shifted = Draw(dx, dy);
+        for (var row = 1; row < screen.Height - 1; row++)
+        {
+            var expected = original.AsSpan(row * screen.Width + 1, screen.Width - 2);
+            var actual = shifted.AsSpan((row + dy) * screen.Width + 1 + dx, screen.Width - 2);
+            Assert.That(actual.SequenceEqual(expected), Is.True, $"Scorch shifted relative to floor on row {row}");
+        }
+    }
+
     [Test]
     public void BlueDragonScorchesOutlastHeatAndRetireOldestFirst()
     {
