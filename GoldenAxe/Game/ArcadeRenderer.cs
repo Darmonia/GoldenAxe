@@ -238,6 +238,8 @@ internal sealed class ArcadeRenderer
             (game.Character.MagicKey == "ax" && game.MagicLevel == 4 || game.Character.MagicKey == "tyris" && game.MagicLevel == 5);
         if (behindActors)
             DrawMagic(screen, game, effects, tint, effectOpacity);
+        if (effects)
+            DrawLandingDust(screen, game, dustTints, behind: true);
         foreach (var actor in game.Actors.Concat(game.StoneBodies).Concat(game.FadingPickups).OrderBy(a => a.Z).ThenByDescending(a => a.Y))
         {
             DrawExplosionsThrough(actor.Z);
@@ -354,7 +356,7 @@ internal sealed class ArcadeRenderer
             DrawFireLighting(screen, game);
             if (game.MagicTick < 0)
                 DrawFloorLightningGlow(screen, game, tint, effectOpacity);
-            DrawLandingDust(screen, game, dustTints);
+            DrawLandingDust(screen, game, dustTints, behind: false);
             foreach (var fragment in game.HitFragments)
                 fragment.Draw(screen, game, m_bloodColors, effectOpacity, grounded: false);
             if (game.MagicTick < 0)
@@ -953,17 +955,20 @@ internal sealed class ArcadeRenderer
         return tints;
     }
 
-    private static void DrawLandingDust(PixelScreenData screen, Game game, byte[] tints)
+    private static void DrawLandingDust(PixelScreenData screen, Game game, byte[] tints, bool behind)
     {
         // The feather-filled stretch carries suspended dust gently to the left (pixels per second).
         var wind = EagleFeathers.IsVisible(game) ? -6.0 : 0;
         for (var i = 0; i < tints.Length; i++)
         {
             var puff = game.LandingDust[i];
+            if (behind && puff.Running)
+                continue;
             var foot = game.ProjectView(puff.X, puff.Z, puff.Y);
             var age = game.TickCount - puff.Tick;
             var count = puff.Running ? 3 : puff.Heavy ? 14 : 9;
-            for (var particle = 0; particle < count; particle++)
+            // Alternate landing particles between layers for their entire lifetime.
+            for (var particle = behind ? 1 : 0; particle < count; particle += puff.Running ? 1 : 2)
             {
                 // Each particle has stable launch properties, independent of rendering frequency.
                 var seed = unchecked(puff.Tick * 397 ^ (int)puff.X * 31 ^ (int)puff.Z * 17 ^ particle * 7919);
@@ -983,7 +988,7 @@ internal sealed class ArcadeRenderer
                 var expansion = 1 - Math.Exp(-progress * 4);
                 var x = foot.X + direction * puff.Spread + launchSpeed * expansion + drift * progress +
                     Math.Sin(phase + progress * 5) * progress * 3 + wind * elapsed / 60;
-                var y = foot.Y + 2 - rise * progress - 4 * expansion;
+                var y = foot.Y + (behind ? -2 : 2) - rise * progress - 4 * expansion;
                 var size = (puff.Running ? 1.5 : puff.Heavy ? 4.5 : 3) + DustRandom(seed + 6) * 2;
                 var radiusX = size + progress * 7;
                 var radiusY = size * 0.7 + progress * 6;
