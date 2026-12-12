@@ -36,6 +36,9 @@ internal sealed class CodedController(bool usePlunges = true)
     {
         var hero = game.Hero.Mount ?? game.Hero;
         TrackDamage(game);
+        // Let gravity resume after an interrupted jump before committing to another swing.
+        if (hero == game.Hero && hero.IsFree && game.Ground(hero.X, hero.Z) - hero.Y > 12)
+            return default;
         var needsFood = game.Hero.Health < Game.MaxHeroHealth;
         var needsMagic = game.Potions < game.Character.PotionCapacity;
         if (!game.IsCamp && game.Boss && !game.Actors.Any(a => a.IsEnemy && a.Health > 0))
@@ -148,7 +151,9 @@ internal sealed class CodedController(bool usePlunges = true)
         {
             var retreat = dx == 0 ? (hero.X > game.Progress + 160 ? -1 : 1) : -Math.Sign(dx);
             var retreatFloor = game.Ground(hero.X + retreat * 16, hero.Z);
-            if (hero.X + retreat * 32 < game.Progress + 12 || hero.X + retreat * 32 > game.Progress + 305 ||
+            // Check the space needed to separate, so a step near the edge can't reverse the retreat.
+            var retreatEnd = hero.IsMount ? hero.X + retreat * 32 : target.X + retreat * 14;
+            if (retreatEnd < game.Progress + 12 || retreatEnd > game.Progress + 305 ||
                 retreatFloor < hero.Y - 12 || retreatFloor >= 5248)
                 return hero.IsMount ? new GameInput(Dismount: true) : new GameInput(-retreat);
             return new GameInput(retreat);
@@ -378,6 +383,9 @@ internal sealed class CodedController(bool usePlunges = true)
         if (game.Hero.Health <= 12 && targets.Any(a => game.HasImminentStrike(a) && Math.Abs(a.X - game.Hero.X) < 65 &&
                 Math.Abs(a.Z - game.Hero.Z) < 12 && Math.Abs(a.Y - game.Hero.Y) < 12))
             return true;
+        // Save routine casts in the castle for Death Adder and his guards.
+        if (game.AreaIndex == ArcadeData.AreaCount - 1 && !targets.Any(a => a.Kind == ActorKind.DeathAdder))
+            return false;
         // The formation sequence can outlast a whole wave. Save the cast until it can hit Death Adder too.
         if (enemies.Any(a => a.Kind == ActorKind.DeathAdder && a.State == FighterState.Entering))
             return false;

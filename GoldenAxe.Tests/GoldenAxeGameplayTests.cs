@@ -323,6 +323,35 @@ public class GoldenAxeGameplayTests
         Assert.That(controller.Read(game).Attack, Is.True, "Resume combat once the opponent enters the shot.");
     }
 
+    [Test]
+    public void GiliusCanClearTheOpeningWaveWithoutPacingAtTheEdge()
+    {
+        var game = new Game(m_areas[0], 2, new Random(1), playOpening: true);
+        var controller = new CodedController();
+        var firstStop = m_areas[0].Stops[0];
+        for (var tick = 0; tick < 6000 && game.Progress <= firstStop; tick++)
+            game.Tick(controller.Read(game));
+        Assert.That(game.Progress, Is.GreaterThan(firstStop));
+    }
+
+    [Test]
+    public void AutoplayReservesCastleMagicForDeathAdder()
+    {
+        var game = new Game(m_areas[ArcadeData.AreaCount - 1]);
+        game.Actors.RemoveAll(a => a != game.Hero);
+        typeof(Game).GetProperty(nameof(Game.Potions))!.SetValue(game, 3);
+        var controller = new CodedController();
+        for (var i = 0; i < 2; i++)
+            game.Add(ActorKind.Knight, Moves.Knight, 0x86, 48, game.Hero.X + 80 + 30 * i, game.Hero.Z);
+        Assert.That(controller.Read(game).Magic, Is.False);
+        typeof(Game).GetProperty(nameof(Game.TickCount))!.SetValue(game, 121);
+        Assert.That(controller.Read(game).Magic, Is.False);
+        game.Add(ActorKind.DeathAdder, Moves.DeathAdder, 0x38, 64, game.Hero.X + 140, game.Hero.Z);
+        controller.Read(game);
+        typeof(Game).GetProperty(nameof(Game.TickCount))!.SetValue(game, 242);
+        Assert.That(controller.Read(game).Magic, Is.True);
+    }
+
     [TestCase(20, -1, false)]
     [TestCase(300, 1, false)]
     [TestCase(160, -1, true)]
@@ -3963,6 +3992,17 @@ public class GoldenAxeGameplayTests
         for (var tick = 0; tick < 25; tick++)
             game.Tick(default);
         Assert.That(hero.Health, Is.EqualTo(Game.MaxHeroHealth - 16));
+    }
+
+    [Test]
+    public void AutoplayLetsAnAirborneHeroLandBeforeSwingingAgain()
+    {
+        var game = new Game(m_areas[0]);
+        var hero = game.Hero;
+        game.Add(ActorKind.BadBrother, Moves.Brother, 0x38, 32, hero.X + 32, hero.Z);
+        hero.Y -= 22;
+        game.Tick(new CodedController().Read(game));
+        Assert.That(hero.State, Is.EqualTo(FighterState.Falling));
     }
 
     [Test]
