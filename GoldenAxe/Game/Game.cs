@@ -22,8 +22,9 @@ namespace GoldenAxe;
 /// </remarks>
 internal sealed class Game
 {
+    private const int FoodHealing = 16;
     internal const int HealthSlots = 4;
-    internal const int HealthPerSlot = 16;
+    internal const int HealthPerSlot = 12;
     internal const int MaxHeroHealth = HealthSlots * HealthPerSlot;
     internal const int StartingLives = 2;
     internal const int FireballImpactTicks = 14;
@@ -2588,7 +2589,7 @@ internal sealed class Game
             if (Hero.Health > 0 && Hero.State != FighterState.Sleeping && Math.Abs(actor.Y - Hero.Y) < 8 && Math.Abs(actor.X - Hero.X) < 16 && Math.Abs(actor.Z - Hero.Z) < 10)
             {
                 if (actor.Kind == ActorKind.Food)
-                    Hero.Health = Math.Min(MaxHeroHealth, Hero.Health + HealthPerSlot);
+                    Hero.Health = Math.Min(MaxHeroHealth, Hero.Health + FoodHealing);
                 else
                 {
                     var point = ProjectView(actor.X, actor.Z, actor.Y);

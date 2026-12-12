@@ -227,6 +227,15 @@ public class SaveGameTests
         Assert.That(Game, Is.SameAs(game));
     }
 
+    [TestCase(49)]
+    [TestCase(64)]
+    public void EarlierSavesKeepTheCheckpointAtTheNewHealthLimit(int health)
+    {
+        Directory.CreateDirectory(m_folder);
+        File.WriteAllText(m_file, $"{{\"Version\":1,\"Area\":1,\"Hero\":0,\"Health\":{health},\"Lives\":2,\"Potions\":1}}");
+        Assert.That(m_store.Load(), Is.EqualTo(new AreaCheckpoint(1, 0, 48, 2, 1)));
+    }
+
     [TestCase("")]
     [TestCase("null")]
     [TestCase("not json")]

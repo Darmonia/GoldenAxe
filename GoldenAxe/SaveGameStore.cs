@@ -47,9 +47,11 @@ internal sealed class SaveGameStore(string file)
             if (!File.Exists(file))
                 return null;
             var save = JsonConvert.DeserializeObject<SaveFile>(File.ReadAllText(file));
-            if (save?.Version != CurrentVersion)
+            if (save?.Version != CurrentVersion || save.Health > 64)
                 return null;
-            var checkpoint = new AreaCheckpoint(save.Area, save.Hero, save.Health, save.Lives, save.Potions);
+            // Earlier version 1 saves had four 16 HP bars.
+            var health = Math.Min(save.Health, Game.MaxHeroHealth);
+            var checkpoint = new AreaCheckpoint(save.Area, save.Hero, health, save.Lives, save.Potions);
             return checkpoint.IsValid ? checkpoint : null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
