@@ -50,7 +50,7 @@ Only use these steps for a copy you downloaded directly from [this project's Git
 
 If macOS says the app **will damage your computer** or that it **is damaged**, don't override the warning. See [Apple's guide to opening apps safely](https://support.apple.com/en-gb/102445).
 
-Press a key or the left face button on a connected gamepad to start. At the skull, move left or right to rotate the heroes, then press Attack to choose.
+Press a key or the left face button on a connected gamepad to start. At the skull, move left or right to rotate the heroes and up or down to choose Easy, Arcade, or Hard, then press Attack to confirm both. Arcade is the default. Easy gives four health bars, reduces enemy health by 25%, and prevents camp thieves from stealing your potions. Arcade and Hard give three health bars. Hard increases enemy health by 25%. Difficulty is included in saved games.
 
 | Action | Keyboard | Gamepad |
 | --- | --- | --- |

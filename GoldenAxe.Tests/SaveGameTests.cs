@@ -93,7 +93,7 @@ public class SaveGameTests
     [Test]
     public void SavingKeepsTheStartOfTheAreaNotTheCurrentState()
     {
-        var checkpoint = new AreaCheckpoint(2, 1, 40, 2, 4);
+        var checkpoint = new AreaCheckpoint(2, 1, 30, 2, 4);
         Play(checkpoint);
         Game.Hero.Health = 5;
         SetProperty(Game, "Lives", 0);
@@ -105,7 +105,7 @@ public class SaveGameTests
     [Test]
     public void SavingInCampKeepsTheAreaJustFinished()
     {
-        var checkpoint = new AreaCheckpoint(1, 0, 40, 2, 2);
+        var checkpoint = new AreaCheckpoint(1, 0, 30, 2, 2);
         Play(checkpoint);
         SetProperty(Game, "Complete", true);
         Game.StartCamp();
@@ -117,7 +117,7 @@ public class SaveGameTests
     [Test]
     public void EnteringTheNextAreaMovesTheCheckpoint()
     {
-        Play(new AreaCheckpoint(1, 0, 40, 2, 2));
+        Play(new AreaCheckpoint(1, 0, 30, 2, 2));
         Game.Hero.Health = 11;
         Call("FinishMap");
         Tap(Key.F5);
@@ -149,7 +149,7 @@ public class SaveGameTests
             case "map":
             case "complete":
             case "game over":
-                Play(new AreaCheckpoint(0, 0, 40, 2, 2));
+                Play(new AreaCheckpoint(0, 0, 30, 2, 2));
                 if (screen == "map")
                     ShowStoryMap();
                 else
@@ -191,7 +191,7 @@ public class SaveGameTests
     [Test]
     public void FailedSaveClearsPreviousConfirmation()
     {
-        Play(new AreaCheckpoint(1, 0, 40, 2, 2));
+        Play(new AreaCheckpoint(1, 0, 30, 2, 2));
         Tap(Key.F5);
         Assert.That(Field<double>("m_savedSeconds"), Is.Positive);
         File.Delete(m_file);
@@ -203,7 +203,7 @@ public class SaveGameTests
     [Test]
     public void PausedGameCanSaveAndLoadingUnpauses()
     {
-        var checkpoint = new AreaCheckpoint(2, 2, 40, 2, 2);
+        var checkpoint = new AreaCheckpoint(2, 2, 30, 2, 2);
         Play(checkpoint);
         Tap(Key.P);
         m_campaign.Update(0.1);
@@ -220,11 +220,24 @@ public class SaveGameTests
     [Test]
     public void HoldingLoadRestartsOnlyOnce()
     {
-        m_store.Save(new AreaCheckpoint(2, 2, 40, 2, 2));
+        m_store.Save(new AreaCheckpoint(2, 2, 30, 2, 2));
         m_campaign.SetKey(Key.F9, true);
         var game = Game;
         m_campaign.SetKey(Key.F9, true);
         Assert.That(Game, Is.SameAs(game));
+    }
+
+    [TestCase(0, 48)]
+    [TestCase(1, 36)]
+    [TestCase(2, 36)]
+    public void SaveAndResumePreserveDifficultyAndHealth(int difficulty, int health)
+    {
+        var checkpoint = new AreaCheckpoint(1, 0, health, 2, 1, (Difficulty)difficulty);
+        Play(checkpoint);
+        Assert.That(Game.Difficulty, Is.EqualTo((Difficulty)difficulty));
+        Assert.That(Game.HeroHealthLimit, Is.EqualTo(health));
+        Assert.That(Game.ContinueIn(new ArcadeData(ArcadeData.AssetDirectory, 2)).Difficulty,
+            Is.EqualTo((Difficulty)difficulty));
     }
 
     [TestCase(49)]
@@ -233,7 +246,7 @@ public class SaveGameTests
     {
         Directory.CreateDirectory(m_folder);
         File.WriteAllText(m_file, $"{{\"Version\":1,\"Area\":1,\"Hero\":0,\"Health\":{health},\"Lives\":2,\"Potions\":1}}");
-        Assert.That(m_store.Load(), Is.EqualTo(new AreaCheckpoint(1, 0, 48, 2, 1)));
+        Assert.That(m_store.Load(), Is.EqualTo(new AreaCheckpoint(1, 0, GoldenAxe.Game.MaxHeroHealth, 2, 1)));
     }
 
     [TestCase("")]

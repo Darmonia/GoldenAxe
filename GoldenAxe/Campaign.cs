@@ -42,6 +42,7 @@ internal sealed class Campaign : IDisposable
     private AnimatedTitle m_animatedTitle;
     private double? m_titleSeconds;
     private HeroSelection m_selection;
+    private Difficulty m_difficulty = Difficulty.Arcade;
     private bool m_fadeInTitle;
     private IArcadeMap m_map;
     private double m_mapSeconds;
@@ -205,7 +206,8 @@ internal sealed class Campaign : IDisposable
                     int hero = m_selection.Hero;
                     if (IsInteractive)
                         HeroPreference.Selected = hero;
-                    if (m_game.Character != HeroDefinition.All[hero])
+                    m_difficulty = m_selection.Difficulty;
+                    if (m_game.Character != HeroDefinition.All[hero] || m_game.Difficulty != m_difficulty)
                         StartGame(hero);
                     m_selection = null;
                     m_keyboard.Clear();
@@ -279,8 +281,7 @@ internal sealed class Campaign : IDisposable
             var brightness = m_fadeInTitle ? Math.Min(1, tick / (double)IntroFadeTicks) : 1;
             if (m_animatedTitle != null)
             {
-                m_animatedTitle.Draw(pixels, m_animatedTitle.Palette, tick, TitleIdleSeconds * 60);
-                ArcadeTitleCard.ApplyBrightness(pixels, brightness);
+                m_animatedTitle.Draw(pixels, m_animatedTitle.Palette, tick, TitleIdleSeconds * 60, brightness);
             }
             else
                 m_title.Draw(pixels, m_title.Palette, brightness);
@@ -352,14 +353,15 @@ internal sealed class Campaign : IDisposable
     {
         m_titleSeconds = null;
         m_controller = demo ? new CodedController() : null;
-        m_selection = HeroSelection.Load(m_data, HeroPreference.Selected, demo, m_game.PlaySound);
+        m_selection = HeroSelection.Load(m_data, HeroPreference.Selected, demo, m_game.PlaySound, demo ? Difficulty.Arcade : m_difficulty,
+            (sound, pan) => m_audio?.Play(sound, pan, 0.5f));
         m_keyboard.Clear();
     }
 
     private void StartGame(int hero)
     {
         m_album = new VictoryAlbum();
-        BeginArea(new Game(m_data, hero, playOpening: true));
+        BeginArea(new Game(m_data, hero, playOpening: true, difficulty: m_difficulty));
     }
 
     private void BeginArea(Game game)

@@ -1554,10 +1554,10 @@ internal sealed class ArcadeRenderer
     {
         Text(screen, $"STAGE {m_data.StageNumber + (game.IsCamp ? 1 : 0)}", 16, 16, m_hudRed, m_yellow);
         DrawMagicMeter(screen, game);
-        for (var bar = 0; bar < Game.HealthSlots; bar++)
+        for (var bar = 0; bar < game.HeroHealthSlots; bar++)
         {
             var amount = Math.Clamp(game.Hero.Health - bar * Game.HealthPerSlot, 0, Game.HealthPerSlot);
-            var left = 128 - (Game.HealthSlots - bar) * 24;
+            var left = 128 - (game.HeroHealthSlots - bar) * 24;
             var width = amount * 20 / Game.HealthPerSlot;
             Fill(screen, left, 204, 22, 8, m_data.Black);
             Fill(screen, left + 1, 204, 20, 1, m_slotRim);
@@ -1577,10 +1577,10 @@ internal sealed class ArcadeRenderer
 
         // A faint reflection over the side shade keeps the lower edge between indexed palette colours.
         screen.BeginTranslucentSprite((byte)(game.HudOpacity * 0.16));
-        for (var bar = 0; bar < Game.HealthSlots; bar++)
+        for (var bar = 0; bar < game.HeroHealthSlots; bar++)
         {
             var width = Math.Clamp(game.Hero.Health - bar * Game.HealthPerSlot, 0, Game.HealthPerSlot) * 20 / Game.HealthPerSlot;
-            Fill(screen, 129 - (Game.HealthSlots - bar) * 24, 210, width, 1, m_blueLip);
+            Fill(screen, 129 - (game.HeroHealthSlots - bar) * 24, 210, width, 1, m_blueLip);
         }
         screen.EndTranslucentSprite();
     }

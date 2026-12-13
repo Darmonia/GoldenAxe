@@ -39,7 +39,7 @@ internal sealed class CodedController(bool usePlunges = true)
         // Let gravity resume after an interrupted jump before committing to another swing.
         if (hero == game.Hero && hero.IsFree && game.Ground(hero.X, hero.Z) - hero.Y > 12)
             return default;
-        var needsFood = game.Hero.Health < Game.MaxHeroHealth;
+        var needsFood = game.Hero.Health < game.HeroHealthLimit;
         var needsMagic = game.Potions < game.Character.PotionCapacity;
         if (!game.IsCamp && game.Boss && !game.Actors.Any(a => a.IsEnemy && a.Health > 0))
             return default;
@@ -460,7 +460,7 @@ internal sealed class CodedController(bool usePlunges = true)
         var threats = game.Actors.Where(a => (a.IsEnemy && a.Mount == null || a.Rider?.IsEnemy == true) && a.Health > 0 &&
             Math.Abs(a.X - hero.X) < 65 && Math.Abs(a.Z - hero.Z) < 8 && Math.Abs(a.Y - hero.Y) < 12 &&
             (a.State is FighterState.Idle or FighterState.Walking or FighterState.Attacking ||
-             game.Hero.Health <= Game.MaxHeroHealth / 2 && a.State == FighterState.Hurt &&
+             game.Hero.Health <= game.HeroHealthLimit / 2 && a.State == FighterState.Hurt &&
              a.HurtDuration - a.StateTicks <= 8)).ToArray();
         var sandwiched = threats.Any(a => a.X < hero.X) && threats.Any(a => a.X > hero.X);
         if (!sandwiched && !threats.Any(a => game.HasImminentStrike(a) && (hero.X - a.X) * a.Facing >= 0))

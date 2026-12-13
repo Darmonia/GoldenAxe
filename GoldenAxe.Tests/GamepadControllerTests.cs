@@ -36,11 +36,16 @@ public class GamepadControllerTests
 
         // Reopen and confirm the saved hero, leaving the user's preference intact.
         Tap(Key.LeftCtrl);
+        campaign.SetGamepadKey(Key.Up, true);
+        campaign.Update(1.0 / 60);
+        campaign.SetGamepadKey(Key.Up, false);
         Tap(Key.LeftCtrl);
         for (var i = 0; i < 12; i++)
             campaign.Update(0.1);
         Assert.That(Field<HeroSelection>("m_selection"), Is.Null);
         Assert.That(Field<double?>("m_titleSeconds"), Is.Null);
+        Assert.That(Field<Game>("m_game").Difficulty, Is.EqualTo(Difficulty.Easy));
+        Assert.That(Field<Game>("m_game").Hero.Health, Is.EqualTo(48));
         Tap(Key.P);
         campaign.Update(1.0 / 60);
         Assert.That(Field<PauseScreen>("m_pause").Paused, Is.True);

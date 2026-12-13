@@ -23,7 +23,7 @@ namespace GoldenAxe;
 internal sealed class Game
 {
     private const int FoodHealing = 16;
-    internal const int HealthSlots = 4;
+    internal const int HealthSlots = 3;
     internal const int HealthPerSlot = 12;
     internal const int MaxHeroHealth = HealthSlots * HealthPerSlot;
     internal const int StartingLives = 2;
@@ -189,14 +189,20 @@ internal sealed class Game
         m_data.Spawns.Skip(m_spawnIndex).TakeWhile(s => s.Trigger <= Math.Min(Progress + 64, m_data.Stops[m_stopIndex]))
             .Any(s => s.IsEnemy));
 
-    public Game(ArcadeData data, int character = 0, Random random = null, bool startInCamp = false, bool playOpening = false)
+    internal Difficulty Difficulty { get; }
+    internal int HeroHealthSlots => Difficulty == Difficulty.Easy ? 4 : HealthSlots;
+    internal int HeroHealthLimit => HeroHealthSlots * HealthPerSlot;
+
+    public Game(ArcadeData data, int character = 0, Random random = null, bool startInCamp = false, bool playOpening = false,
+        Difficulty difficulty = Difficulty.Arcade)
     {
+        Difficulty = difficulty;
         m_data = data;
         m_random = random ?? Random.Shared;
         Character = HeroDefinition.All[Math.Clamp(character, 0, 2)];
         CameraX = data.InitialCameraX;
         CameraY = m_data.CameraRange(CameraX, extendLower: false).Low;
-        Hero = Add(ActorKind.Hero, Character.Moves, Character.Palette, MaxHeroHealth, 4096 - CameraX + 60, 4240);
+        Hero = Add(ActorKind.Hero, Character.Moves, Character.Palette, HeroHealthLimit, 4096 - CameraX + 60, 4240);
         Hero.Facing = 1;
         Hero.Z = FindFloor(Hero.X, Hero.Z, keepVisible: true);
         Hero.Y = Ground(Hero.X, Hero.Z);
@@ -217,11 +223,11 @@ internal sealed class Game
 
     /// <summary>Captures what the player carries into an area. Take it as the area starts.</summary>
     internal AreaCheckpoint CreateCheckpoint() =>
-        new(AreaIndex, Array.IndexOf(HeroDefinition.All, Character), Hero.Health, Lives, Potions);
+        new(AreaIndex, Array.IndexOf(HeroDefinition.All, Character), Hero.Health, Lives, Potions, Difficulty);
 
     internal static Game StartFrom(AreaCheckpoint checkpoint, ArcadeData area, Random random = null)
     {
-        var game = new Game(area, checkpoint.Hero, random, playOpening: checkpoint.Health > 0);
+        var game = new Game(area, checkpoint.Hero, random, playOpening: checkpoint.Health > 0, difficulty: checkpoint.Difficulty);
         game.Hero.Health = checkpoint.Health;
         game.Lives = checkpoint.Lives;
         game.Potions = checkpoint.Potions;
@@ -235,7 +241,7 @@ internal sealed class Game
         if (!Complete || IsCamp || AreaIndex == ArcadeData.AreaCount - 1)
             return;
         CameraX = 4096 - 7 - m_data.Stops[^1];
-        var bedsidePotions = Potions <= 1 ? Potions : m_random.Next(1, Math.Min(3, Potions) + 1);
+        var bedsidePotions = Difficulty == Difficulty.Easy ? 0 : Potions <= 1 ? Potions : m_random.Next(1, Math.Min(3, Potions) + 1);
         Potions -= bedsidePotions;
         Camp = new CampRound(this, m_data, bedsidePotions);
         Complete = false;
@@ -264,6 +270,13 @@ internal sealed class Game
     internal Fighter Add(ActorKind kind, Moves moves, int palette, int hp, double x, double z, int spawnParameter = 0)
     {
         var actor = new Fighter(++m_nextId, m_data, kind, moves, palette, hp) { X = x, Z = z, SpawnParameter = spawnParameter, Facing = -1, Cooldown = 35 + m_nextId * 13 % 45 };
+        if (actor.IsEnemy)
+            actor.Health = Difficulty switch
+            {
+                Difficulty.Easy => Math.Max(1, (hp * 3 + 3) / 4),
+                Difficulty.Hard => Math.Max(1, (hp * 5 + 3) / 4),
+                _ => hp
+            };
         actor.Y = Ground(x, z);
         Actors.Add(actor);
         return actor;
@@ -1468,7 +1481,7 @@ internal sealed class Game
                         return;
                     }
                     Lives--;
-                    actor.Health = MaxHeroHealth;
+                    actor.Health = HeroHealthLimit;
                     actor.Vx = actor.Vy = 0;
                     actor.Facing = 1;
                     actor.X = Progress + 70;
@@ -1480,6 +1493,8 @@ internal sealed class Game
                 }
                 return;
             case FighterState.Attacking:
+                if (actor.Kind == ActorKind.Chicken && actor.Rider != null && actor.StateTicks == 1)
+                    EmitSound(ArcadeSound.ChickenSwipe, actor);
                 if (actor == Hero && actor.Animation.Address == Character.Back && actor.Animation.Index == 1 && actor.Animation.StepTicks == 0)
                     EmitSound(ArcadeSound.BackAttack, actor);
                 if (actor.Kind == ActorKind.DeathAdder && actor.Animation.Address == Moves.DeathAdderCast)
@@ -1541,6 +1556,10 @@ internal sealed class Game
                     ResolveAttack(actor);
                 if (attackFinished)
                 {
+                    // The tail swipe already displays its final pose mirrored. Keep that
+                    // direction when the idle script takes over, without flipping it twice.
+                    if (actor.Kind == ActorKind.Chicken && actor.Rider == Hero)
+                        Hero.Facing = actor.Facing = -actor.Facing;
                     actor.ComboTimer = 40;
                     actor.Combo = actor.Connected && actor.Kind is not (ActorKind.BadBrother or ActorKind.Knight)
                         ? (actor.Combo + 1) % actor.Moves.Attacks.Length : 0;
@@ -1735,7 +1754,8 @@ internal sealed class Game
             if (actor.Kind == ActorKind.Knight && distance >= 52)
                 swing = 1;
             actor.SetState(FighterState.Attacking, actor.Moves.Attacks[swing], true);
-            if (actor.Kind == ActorKind.Knight)
+            // The mounted swipe opens on frame 196, skipping the idle setup pose.
+            if (actor.Kind == ActorKind.Knight || actor.Kind == ActorKind.Chicken && actor.Rider == Hero)
                 actor.Animation.Seek(1);
             return;
         }
@@ -2185,7 +2205,7 @@ internal sealed class Game
         if (Ground(actor.X, actor.Z) < 5248 || Project(actor.X, actor.Z, actor.Y).Y <= ArcadeData.Height + 40)
             return false;
         if (actor == Hero || actor.Rider == Hero)
-            EmitSound(ArcadeSound.PitScream, actor);
+            EmitSound(ArcadeSound.Land, actor);
         Damage(actor, actor.Health);
         if (actor.Rider is { } rider)
         {
@@ -2689,7 +2709,7 @@ internal sealed class Game
             if (Hero.Health > 0 && Hero.State != FighterState.Sleeping && Math.Abs(actor.Y - Hero.Y) < 8 && Math.Abs(actor.X - Hero.X) < 16 && Math.Abs(actor.Z - Hero.Z) < 10)
             {
                 if (actor.Kind == ActorKind.Food)
-                    Hero.Health = Math.Min(MaxHeroHealth, Hero.Health + FoodHealing);
+                    Hero.Health = Math.Min(HeroHealthLimit, Hero.Health + FoodHealing);
                 else
                 {
                     var point = ProjectView(actor.X, actor.Z, actor.Y);
