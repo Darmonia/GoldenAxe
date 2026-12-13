@@ -18,6 +18,7 @@
     "GUID": "{B4897BB7-73B6-484C-84D8-E43BCE7A138E}",
     "RuntimeIdentifier": "win-x64",
     "InstallOpenAL": false,
+    "PortableZip": true,
     "ShowRunOnStartupTask": false
   },
   "Linux": {
