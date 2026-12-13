@@ -266,7 +266,55 @@ internal sealed class Game
         }
     }
 
-    public Game ContinueIn(ArcadeData nextArea) => StartFrom(CreateCheckpoint(), nextArea, m_random);
+    /// <param name="partnerHero">A hero for a second player who joined during a camp and enters with the next area.</param>
+    public Game ContinueIn(ArcadeData nextArea, int? partnerHero = null)
+    {
+        var checkpoint = CreateCheckpoint();
+        if (partnerHero is { } hero && checkpoint.Partner == null && hero != checkpoint.Hero)
+            checkpoint = checkpoint with { Partner = NewPartnerCheckpoint(hero) };
+        return StartFrom(checkpoint, nextArea, m_random);
+    }
+
+    /// <summary>What a second player carries when joining: full health, all lives, one potion.</summary>
+    internal static PlayerCheckpoint NewPartnerCheckpoint(int hero) => new(hero, MaxHeroHealth, StartingLives, 1);
+
+    /// <summary>
+    /// Null when a second player may enter this game right now; otherwise a short reason why not.
+    /// The camp is not a reason: a player joining there is carried into the next area by the caller.
+    /// </summary>
+    internal string JoinBlocker =>
+        IsCoop ? "ALREADY TWO PLAYERS" :
+        Opening != null ? "OPENING" :
+        GameOver || Players[0].Out ? "GAME OVER" :
+        RescuingCaptives || Complete && !IsCamp ? "STAGE END" :
+        MagicTick >= 0 ? "MAGIC" :
+        !Players[0].IsAlive || Hero.State is FighterState.Dying or FighterState.Respawning or FighterState.Gone ? "PLAYER 1 DOWN" :
+        Actors.Any(a => a.Kind == ActorKind.DeathAdder && (a.State == FighterState.Entering || a.Health <= 0)) ? "BOSS" :
+        null;
+
+    /// <summary>
+    /// Brings a second hero into a game already in progress, without touching player one.
+    /// Enters like a respawn: just inside the left of the screen, on level ground, briefly invulnerable.
+    /// </summary>
+    internal Player AddPartner(int hero)
+    {
+        if (IsCamp || JoinBlocker != null)
+            throw new InvalidOperationException($"Cannot add a player now: {(IsCamp ? "CAMP" : JoinBlocker)}.");
+        if (hero == Array.IndexOf(HeroDefinition.All, Character))
+            throw new ArgumentException("That hero is already taken by player one.", nameof(hero));
+        var player = new Player(1, HeroDefinition.All[Math.Clamp(hero, 0, 2)]);
+        var body = Add(ActorKind.Hero, player.Character.Moves, player.Character.Palette, MaxHeroHealth, Progress + 70 + 24, 0);
+        body.Player = player;
+        player.Hero = body;
+        body.Facing = 1;
+        body.Z = FindFloor(body.X, 4240 + 14, keepVisible: true);
+        body.Y = Ground(body.X, body.Z);
+        body.Invulnerable = 120;
+        body.RespawnTick = TickCount;
+        body.SetState(FighterState.Idle, body.Moves.Idle);
+        m_players.Add(player);
+        return player;
+    }
 
     /// <summary>Captures what the player carries into an area. Take it as the area starts.</summary>
     internal AreaCheckpoint CreateCheckpoint() =>

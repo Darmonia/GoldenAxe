@@ -78,7 +78,19 @@ Two people can play together on one screen, each with their own hero, health, li
 2. While the skull is showing, player 2 presses **P** (keyboard) or **Start / Options** (gamepad) on a *different* device. The top of the screen changes to "PLAYER 1".
 3. Player 1 chooses a hero with Attack. The skull turns again for player 2, who picks one of the other two heroes.
 
-Any mix works: two gamepads, or one keyboard and one gamepad. Each device only controls its own hero, with the same controls as in the table above. A single keyboard cannot be shared by two players. Joining works even if player 1 is still holding Start. To see which device pressed what, set the `GOLDENAXE_INPUT_LOG` environment variable to a file path before launching; the game then appends its input routing decisions to that file.
+Any mix works: two gamepads, or one keyboard and one gamepad. Each device only controls its own hero, with the same controls as in the table above. A single keyboard cannot be shared by two players. Joining works even if player 1 is still holding Start.
+
+### Joining a game already in progress
+
+Player 2 does not have to be there at the start. During a solo game, **Start** on a gamepad *other than player 1's* stops the action and shows the hero screen for player 2 (player 1's own pad keeps pausing as before). Pick a hero other than player 1's with Attack; **Back / Esc** on player 2's pad cancels. The hero then walks in from the left, briefly invulnerable, with full health, all lives and one potion. Player 1's hero, health, lives, potions and position are untouched, and the save point now keeps both players.
+
+A join is refused, with a short on-screen reason, while the game is paused, during the opening scene, during a spell, while player 1 is down, at the end of a stage, and while the final boss makes his entrance or falls. Joining in the middle of the boss fight is allowed. In camp the hero is chosen at once and player 2 enters with the next stage. The keyboard never joins as player 2 once a gamepad has started the game.
+
+### Diagnosing a gamepad that does nothing
+
+The game keeps a small local log (nothing is sent anywhere, no user name or path is recorded) at `%LOCALAPPDATA%\GoldenAxe\logs\input.log` (rotated at 512 KB, one backup). It records the build (assembly version and DLL SHA-256), the joysticks SDL sees (and whether SDL treats each as a gamepad), every pad connection, every raw **Start** press as SDL reports it (and whether the window had focus), and what the game decided with each key. Set `GOLDENAXE_INPUT_LOG` to another file path to redirect it, or to `off` to disable it.
+
+Press **F3** at any time to show on screen which pads the game sees, which player each is, and the state and count of their Start button. The same panel appears briefly on the title, hero and pause screens when a pad connects or presses Start.
 
 What changes when two people play:
 

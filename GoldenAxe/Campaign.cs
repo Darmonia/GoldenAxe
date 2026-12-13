@@ -40,6 +40,15 @@ internal sealed class Campaign : IDisposable
     private int m_selectingSlot;
     private int m_firstHero = -1;
     private bool m_autoPaused;
+    // A second player joining a solo game in progress: the game stands still while they choose a hero.
+    private HeroSelection m_joinSelection;
+    private int m_joinDevice;
+    private double m_joinAccumulator;
+    // A hero chosen during a camp; the second player enters with the next area.
+    private int? m_pendingPartner;
+    private string m_notice;
+    private double m_noticeSeconds;
+    private bool m_padStatusShown;
     internal const int KeyboardDevice = 0;
     private const int UnnumberedGamepad = -1;
     private readonly PixelScreenData m_pixels;
@@ -89,6 +98,8 @@ internal sealed class Campaign : IDisposable
         InputTrace.Write($"pad {pad} {(connected ? "connected" : "disconnected")}");
         if (connected)
             return;
+        if (m_joinSelection != null && m_joinDevice == pad)
+            CancelLateJoin("pad disconnected");
         m_deviceKeys.Remove(pad);
         for (var slot = 0; slot < m_slotDevice.Length; slot++)
         {
@@ -132,6 +143,16 @@ internal sealed class Campaign : IDisposable
             m_deviceKeys[device] = keys = [];
         if (!down)
         {
+            if (m_joinSelection != null)
+            {
+                // Only the joining player's pad steers the hero screen; player one's releases must not leak anywhere.
+                keys.Remove(key);
+                if (device == m_joinDevice)
+                    m_partnerKeyboard.SetKey(key, false);
+                else
+                    m_keyboard.SetKey(key, false);
+                return;
+            }
             if (keys.Remove(key) && SlotOf(device) is { } owner && !HeldByAnotherDevice(owner, device, key))
                 KeyboardFor(owner).SetKey(key, false);
             return;
@@ -139,7 +160,21 @@ internal sealed class Campaign : IDisposable
         // A press with no release in between means a release was lost. Joining must still work then.
         var repeated = !keys.Add(key);
         if (InputTrace.Enabled)
-            InputTrace.Write($"down device={device} key={key} repeated={repeated} coop={m_coop} selecting={m_selection != null} interactive={IsInteractive} starter={m_starterDevice?.ToString() ?? "none"}");
+            InputTrace.Write($"down device={device} key={key} repeated={repeated} coop={m_coop} selecting={m_selection != null} interactive={IsInteractive} paused={m_pause.Paused} soloPlay={InSoloPlay} starter={m_starterDevice?.ToString() ?? "none"}");
+        // F3 shows what the game sees of the gamepads. It never reaches the game itself.
+        if (key == Key.F3)
+        {
+            if (!repeated)
+                m_padStatusShown = !m_padStatusShown;
+            return;
+        }
+        if (m_joinSelection != null)
+        {
+            HandleJoinSelectionKey(device, key);
+            return;
+        }
+        if (TryLateJoin(device, key))
+            return;
         // On the hero screen the first device to touch the game is the solo player; any other device's Start joins.
         // This must not depend on what other devices are holding: players often press Start together.
         if (!m_coop && IsInteractive && m_selection != null)
@@ -221,6 +256,160 @@ internal sealed class Campaign : IDisposable
         }
     }
 
+    // ---- A second player joining a solo game that is already running ----------------------------------------------
+    // Start on a gamepad other than player one's asks to join. The game stands still while that player picks a hero
+    // (Back cancels), then the hero walks in like a respawn and everything player one carries is left as it was.
+    // Not allowed (with an on-screen reason) while paused, in the opening, during magic, while player one is down,
+    // at a stage end or while the boss makes his entrance or falls. In a camp the choice is made at once, and
+    // the second player enters with the next stage. The keyboard never joins as player two.
+
+    internal bool JoinSelecting => m_joinSelection != null;
+    internal string Notice => m_noticeSeconds > 0 ? m_notice : null;
+
+    private bool InSoloPlay => !m_coop && m_controller == null && m_game != null && CanPause && m_map == null && m_selection == null;
+
+    private bool TryLateJoin(int device, Key key)
+    {
+        if (key != Key.P || device == KeyboardDevice || !InSoloPlay)
+            return false;
+        if (m_starterDevice == null)
+        {
+            // Player one's pad went away; whoever presses next is player one.
+            m_starterDevice = device;
+            InputTrace.Write($"solo owner is now device={device}");
+            return false;
+        }
+        if (m_starterDevice == device)
+            return false;
+        InputTrace.Write($"late join requested by device={device}; player one is device={m_starterDevice}");
+        if (m_pause.Paused)
+            return RejectLateJoin("PAUSED");
+        if (m_game.JoinBlocker is { } blocker)
+            return RejectLateJoin(blocker);
+        var first = Array.IndexOf(HeroDefinition.All, m_game.Character);
+        var selection = HeroSelection.Load(m_data, (first + 1) % 3, demo: false, m_game.PlaySound, excluded: first);
+        if (selection == null)
+            return RejectLateJoin("NO HERO SCREEN");
+        m_joinSelection = selection;
+        m_joinDevice = device;
+        m_joinAccumulator = 0;
+        ClearControllers();
+        InputTrace.Write($"late join: hero screen opened for device={device}");
+        return true;
+    }
+
+    private bool RejectLateJoin(string reason)
+    {
+        InputTrace.Write($"late join rejected: {reason}");
+        ShowNotice($"PLAYER 2: NOT NOW ({reason})");
+        return true;
+    }
+
+    private void ShowNotice(string text)
+    {
+        m_notice = text;
+        m_noticeSeconds = 2.5;
+    }
+
+    private void HandleJoinSelectionKey(int device, Key key)
+    {
+        // Everyone but the joining player is ignored, so player one cannot end the game or the pause from here.
+        if (device != m_joinDevice)
+            return;
+        if (key == Key.Escape)
+            CancelLateJoin("cancelled by player 2");
+        else
+            m_partnerKeyboard.SetKey(key, true);
+    }
+
+    private void CancelLateJoin(string why)
+    {
+        InputTrace.Write($"late join cancelled: {why}");
+        m_joinSelection = null;
+        ClearControllers();
+        m_accumulator = 0;
+    }
+
+    private void FinishLateJoin(int hero)
+    {
+        var device = m_joinDevice;
+        m_joinSelection = null;
+        var blocker = m_game.IsCamp ? null : m_game.JoinBlocker;
+        if (blocker != null)
+        {
+            InputTrace.Write($"late join dropped: {blocker}");
+            ShowNotice($"PLAYER 2: NOT NOW ({blocker})");
+            ClearControllers();
+            m_accumulator = 0;
+            return;
+        }
+        m_coop = true;
+        m_selectingSlot = 0;
+        m_slotDevice[0] = m_starterDevice;
+        m_slotDevice[1] = device;
+        if (m_game.IsCamp)
+            m_pendingPartner = hero;
+        else
+            m_game.AddPartner(hero);
+        // A save or retry from now on keeps both players.
+        m_checkpoint = m_checkpoint with { Partner = Game.NewPartnerCheckpoint(hero) };
+        ClearControllers();
+        m_accumulator = 0;
+        ShowNotice(m_game.IsCamp ? "PLAYER 2 JOINS NEXT STAGE" : "PLAYER 2 JOINED");
+        InputTrace.Write($"late join complete: hero={hero} device={device} camp={m_game.IsCamp}");
+    }
+
+    private void UpdateJoinSelection(double elapsed)
+    {
+        m_joinAccumulator += Math.Clamp(elapsed, 0, 0.1);
+        while (m_joinSelection != null && m_joinAccumulator >= 1.0 / 60)
+        {
+            m_joinAccumulator -= 1.0 / 60;
+            if (m_joinSelection.Tick(m_partnerKeyboard.Read()))
+                FinishLateJoin(m_joinSelection.Hero);
+        }
+        if (m_joinSelection == null)
+        {
+            Draw(FadeLevel(m_game, m_endTicks));
+            return;
+        }
+        m_joinSelection.Draw(m_pixels, m_joinSelection.Palette);
+        m_renderer.DrawCaption(m_pixels, "PLAYER 2", 8, PlayerInk(1));
+        m_audio?.Update(0xc5, elapsed, m_joinSelection.Brightness);
+    }
+
+    private void DrawOverlays(double elapsed)
+    {
+        if (m_noticeSeconds > 0)
+        {
+            m_noticeSeconds = Math.Max(0, m_noticeSeconds - Math.Max(0, elapsed));
+            m_renderer.DrawCaption(m_pixels, m_notice, 112, PlayerInk(1));
+        }
+        var flash = Environment.TickCount64 - PadMonitor.LastEventTick < PadMonitor.FlashMilliseconds &&
+            (m_titleSeconds.HasValue || m_selection != null || m_joinSelection != null || m_pause.Paused);
+        if (m_padStatusShown || flash)
+            DrawPadStatus();
+    }
+
+    // What the game sees of the gamepads: enough to tell "pad not detected" from "Start not seen" from "Start ignored".
+    private void DrawPadStatus()
+    {
+        var pads = PadMonitor.Pads;
+        var top = 24;
+        m_renderer.DrawCaption(m_pixels, $"PADS {pads.Count}  WINDOW {(PadMonitor.WindowActive ? "ACTIVE" : "NO FOCUS")}", top, Rgb.White);
+        foreach (var pad in pads.Take(GamepadHub.MaxPads))
+        {
+            top += 10;
+            var slot = m_coop ? Array.IndexOf(m_slotDevice, (int?)pad.Id) : m_starterDevice == pad.Id ? 0 : -1;
+            var name = new string(pad.Name.ToUpperInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : ' ').ToArray());
+            name = (name.Length > 12 ? name[..12] : name).PadRight(12);
+            m_renderer.DrawCaption(m_pixels, $"{pad.Id,2} {name} {(slot >= 0 ? $"P{slot + 1}" : "--")} START {(pad.StartDown ? "DOWN" : "UP  ")} {pad.StartPresses}",
+                top, slot >= 0 ? PlayerInk(slot) : Rgb.White);
+        }
+        var age = (Environment.TickCount64 - PadMonitor.LastStartTick) / 1000.0;
+        m_renderer.DrawCaption(m_pixels, PadMonitor.LastStartPad < 0 ? "NO START SEEN YET" : $"LAST START: PAD {PadMonitor.LastStartPad} {Math.Min(age, 99):0.0}S AGO", top + 10, Rgb.White);
+    }
+
     public void ClearInput()
     {
         m_deviceKeys.Clear();
@@ -254,6 +443,7 @@ internal sealed class Campaign : IDisposable
     public void Update(double elapsed)
     {
         UpdateScene(elapsed);
+        DrawOverlays(elapsed);
         if (m_savedSeconds <= 0)
             return;
         m_savedSeconds = Math.Max(0, m_savedSeconds - Math.Max(0, elapsed));
@@ -263,6 +453,11 @@ internal sealed class Campaign : IDisposable
 
     private void UpdateScene(double elapsed)
     {
+        if (m_joinSelection != null)
+        {
+            UpdateJoinSelection(elapsed);
+            return;
+        }
         var pausePressed = m_keyboard.TakePausePress() | (m_coop && m_partnerKeyboard.TakePausePress());
         // A co-op game stops until every player has a controller again.
         var needController = WaitingForController && CanPause && m_map == null && m_game.IsCoop;
@@ -452,7 +647,9 @@ internal sealed class Campaign : IDisposable
         }
 
         LoadArea(m_game.AreaIndex + 1);
-        BeginArea(m_game.ContinueIn(m_data));
+        var partner = m_pendingPartner;
+        m_pendingPartner = null;
+        BeginArea(m_game.ContinueIn(m_data, partner));
     }
 
     private static readonly Rgb[] s_playerInk = [new Rgb(255, 220, 0), new Rgb(90, 170, 255)];
@@ -510,6 +707,8 @@ internal sealed class Campaign : IDisposable
         m_keyboard.Clear();
         m_partnerKeyboard.Clear();
         m_autoPaused = false;
+        m_joinSelection = null;
+        m_pendingPartner = null;
         m_selectingSlot = 0;
         m_firstHero = -1;
         m_accumulator = 0;

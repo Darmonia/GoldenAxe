@@ -191,6 +191,74 @@ public unsafe class RealSdlJoinTests
         Assert.That(Coop, Is.True);
     }
 
+    private Game CurrentGame => Field<Game>("m_game");
+
+    // Pad A starts and plays a solo game through real SDL, up to the end of the forest opening.
+    private void StartSoloThroughSdl()
+    {
+        Press(m_padA, SDL_GamepadButton.SDL_GAMEPAD_BUTTON_WEST);
+        Assert.That(Selection, Is.Not.Null);
+        Press(m_padA, SDL_GamepadButton.SDL_GAMEPAD_BUTTON_WEST);
+        for (var i = 0; i < 400 && Selection != null; i++)
+            m_campaign.Update(0.1);
+        Assert.That(Selection, Is.Null);
+        for (var i = 0; i < 30 && CurrentGame.Opening != null; i++)
+        {
+            Press(m_padA, SDL_GamepadButton.SDL_GAMEPAD_BUTTON_WEST);
+            for (var j = 0; j < 20; j++)
+                m_campaign.Update(0.1);
+        }
+        Assert.That(CurrentGame.Opening, Is.Null);
+        Assert.That(Coop, Is.False);
+    }
+
+    [Test]
+    public void StartOnTheSecondRealPadJoinsASoloGameAlreadyInProgress()
+    {
+        StartSoloThroughSdl();
+        var game = CurrentGame;
+        var body = game.Hero;
+        var health = body.Health;
+        Press(m_padB, SDL_GamepadButton.SDL_GAMEPAD_BUTTON_START);
+        Assert.That(m_campaign.JoinSelecting, Is.True, "Start on the second real pad opens the hero screen mid-game.");
+        Press(m_padB, SDL_GamepadButton.SDL_GAMEPAD_BUTTON_WEST);
+        for (var i = 0; i < 400 && m_campaign.JoinSelecting; i++)
+            m_campaign.Update(0.1);
+        Assert.That(m_campaign.JoinSelecting, Is.False);
+        Assert.That(CurrentGame, Is.SameAs(game));
+        Assert.That(game.IsCoop, Is.True);
+        Assert.That(game.Hero, Is.SameAs(body));
+        Assert.That(body.Health, Is.EqualTo(health));
+        Assert.That(game.Players[1].Character, Is.Not.EqualTo(game.Players[0].Character));
+    }
+
+    [Test]
+    public void EveryStartPressIsLoggedFromSdlAndAPressWhileUnfocusedIsLoggedAsIgnored()
+    {
+        StartSoloThroughSdl();
+        // Window not focused: SDL still sees the press, the game must not act on it, and the log must say why.
+        SDL_SetJoystickVirtualButton((SDL_Joystick*)m_padB, (int)SDL_GamepadButton.SDL_GAMEPAD_BUTTON_START, true);
+        for (var i = 0; i < 6; i++)
+            Frame(active: false);
+        SDL_SetJoystickVirtualButton((SDL_Joystick*)m_padB, (int)SDL_GamepadButton.SDL_GAMEPAD_BUTTON_START, false);
+        for (var i = 0; i < 6; i++)
+            Frame(active: false);
+        Assert.That(m_campaign.JoinSelecting, Is.False);
+        var log = File.ReadAllText(TraceSetup.LogFile);
+        StringAssert.Contains($"raw START pad={(uint)m_idB} down=True windowActive=False (IGNORED: window not active)", log);
+        StringAssert.Contains("window active=False", log);
+        StringAssert.Contains($"opened name=", log);
+        StringAssert.Contains("sdl joysticks count=", log);
+
+        Press(m_padB, SDL_GamepadButton.SDL_GAMEPAD_BUTTON_START);
+        log = File.ReadAllText(TraceSetup.LogFile);
+        StringAssert.Contains($"raw START pad={(uint)m_idB} down=True windowActive=True", log);
+        StringAssert.Contains($"down device={(uint)m_idB} key=P", log);
+        StringAssert.Contains("late join: hero screen opened", log);
+        var status = PadMonitor.Pads.Single(p => p.Id == (int)(uint)m_idB);
+        Assert.That(status.StartPresses, Is.EqualTo(2));
+    }
+
     [Test]
     public void ALostReleaseDoesNotPreventJoiningForever()
     {

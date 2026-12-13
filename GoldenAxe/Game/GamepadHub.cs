@@ -92,12 +92,17 @@ internal sealed unsafe class GamepadHub : IDisposable
         public int Id { get; } = id;
         public SDL_Gamepad* Handle { get; } = handle;
         public GamepadMapper Mapper { get; } = new();
+        // Start as SDL reports it, before any mapping or focus rule, so the log can tell "pad silent" from "game ignored it".
+        public bool RawStart { get; set; }
     }
 
     private readonly Action<int, Key, bool> m_setKey;
     private readonly Action<int, bool> m_connectionChanged;
     private readonly List<Pad> m_pads = [];
     private long m_nextScan;
+    private long m_nextHeartbeat;
+    private bool? m_lastActive;
+    private string m_lastJoystickSignature;
 
     private GamepadHub(Action<int, Key, bool> setKey, Action<int, bool> connectionChanged)
     {
@@ -112,11 +117,16 @@ internal sealed unsafe class GamepadHub : IDisposable
     {
         try
         {
+            // Avalonia owns the only window, so SDL never sees one of its own. Let pads report whatever the focus is;
+            // the game decides (the 'active' argument of Poll) whether to act on them.
+            SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
             if (!SDL_InitSubSystem(SDL_InitFlags.SDL_INIT_GAMEPAD))
             {
                 Trace.WriteLine($"Gamepad input unavailable: {SDL_GetError()}");
+                InputTrace.Write($"sdl gamepad init FAILED: {SDL_GetError()}");
                 return null;
             }
+            InputTrace.Write($"sdl gamepad subsystem ready, sdl-version={SDL_GetVersion()}");
             // Avalonia owns the window and event loop. Poll SDL on the same UI thread.
             SDL_SetJoystickEventsEnabled(false);
             SDL_SetGamepadEventsEnabled(false);
@@ -125,6 +135,7 @@ internal sealed unsafe class GamepadHub : IDisposable
         catch (DllNotFoundException e)
         {
             Trace.WriteLine(e.Message);
+            InputTrace.Write("sdl library not found; gamepads unavailable");
             return null;
         }
     }
@@ -132,6 +143,17 @@ internal sealed unsafe class GamepadHub : IDisposable
     public void Poll(bool active)
     {
         SDL_UpdateGamepads();
+        PadMonitor.WindowActive = active;
+        if (m_lastActive != active)
+        {
+            m_lastActive = active;
+            InputTrace.Write($"window active={active}");
+        }
+        if (Environment.TickCount64 >= m_nextHeartbeat)
+        {
+            m_nextHeartbeat = Environment.TickCount64 + 15000;
+            InputTrace.Write($"heartbeat active={active} pads=[{string.Join(",", m_pads.Select(p => p.Id))}]");
+        }
         for (var i = m_pads.Count - 1; i >= 0; i--)
         {
             var pad = m_pads[i];
@@ -141,11 +163,13 @@ internal sealed unsafe class GamepadHub : IDisposable
             pad.Mapper.ReleaseAll((key, down) => m_setKey(pad.Id, key, down));
             m_pads.RemoveAt(i);
             SDL_CloseGamepad(pad.Handle);
+            PadMonitor.Disconnected(pad.Id);
             m_connectionChanged(pad.Id, false);
         }
         if (m_pads.Count < MaxPads && Environment.TickCount64 >= m_nextScan)
         {
             m_nextScan = Environment.TickCount64 + 500;
+            LogJoysticks();
             using var pads = SDL_GetGamepads();
             foreach (var joystick in pads)
             {
@@ -156,18 +180,46 @@ internal sealed unsafe class GamepadHub : IDisposable
                     continue;
                 var handle = SDL_OpenGamepad(joystick);
                 if (handle == null)
+                {
+                    InputTrace.Write($"pad {id} could not be opened: {SDL_GetError()}");
                     continue;
+                }
                 m_pads.Add(new Pad(id, handle));
+                var name = SDL_GetGamepadName(handle);
+                PadMonitor.Connected(id, name);
+                InputTrace.Write($"pad {id} opened name=\"{name}\" vendor={SDL_GetGamepadVendor(handle):x4} product={SDL_GetGamepadProduct(handle):x4} type={SDL_GetGamepadType(handle)}");
                 m_connectionChanged(id, true);
             }
         }
         foreach (var pad in m_pads)
         {
             var handle = pad.Handle;
+            bool rawStart = SDL_GetGamepadButton(handle, SDL_GAMEPAD_BUTTON_START);
+            if (rawStart != pad.RawStart)
+            {
+                pad.RawStart = rawStart;
+                PadMonitor.Start(pad.Id, rawStart);
+                InputTrace.Write($"raw START pad={pad.Id} down={rawStart} windowActive={active}{(active ? "" : " (IGNORED: window not active)")}");
+            }
             pad.Mapper.Update(button => SDL_GetGamepadButton(handle, button),
                 SDL_GetGamepadAxis(handle, SDL_GAMEPAD_AXIS_LEFTX), SDL_GetGamepadAxis(handle, SDL_GAMEPAD_AXIS_LEFTY),
                 active, (key, down) => m_setKey(pad.Id, key, down));
         }
+    }
+
+    // Logs the joysticks SDL knows about whenever that list changes, including ones it does not treat as gamepads
+    // (those never produce Start and would explain a pad that does nothing).
+    private void LogJoysticks()
+    {
+        using var joysticks = SDL_GetJoysticks();
+        var parts = new List<string>();
+        foreach (var joystick in joysticks)
+            parts.Add($"{(uint)joystick}:{(SDL_IsGamepad(joystick) ? "gamepad" : "joystick-only")}:\"{SDL_GetJoystickNameForID(joystick)}\"");
+        var signature = string.Join(" ", parts);
+        if (signature == m_lastJoystickSignature)
+            return;
+        m_lastJoystickSignature = signature;
+        InputTrace.Write($"sdl joysticks count={parts.Count} {signature}");
     }
 
     public void Dispose()
