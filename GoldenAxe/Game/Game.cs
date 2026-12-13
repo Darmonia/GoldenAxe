@@ -175,7 +175,9 @@ internal sealed class Game
     internal Player PlayerOf(Fighter fighter) => fighter.Player ?? fighter.Rider?.Player;
 
     /// <summary>The living player's body (hero or mount) closest to a point, or the first player's if all are down.</summary>
-    internal Fighter NearestTarget(Fighter from)
+    internal Fighter NearestTarget(Fighter from) => NearestTarget(from.X, from.Z);
+
+    internal Fighter NearestTarget(double fromX, double fromZ)
     {
         Player best = null;
         var bestDistance = double.PositiveInfinity;
@@ -184,7 +186,7 @@ internal sealed class Game
             if (!player.IsAlive)
                 continue;
             var body = player.Body;
-            var distance = Math.Abs(body.X - from.X) + Math.Abs(body.Z - from.Z) * 2;
+            var distance = Math.Abs(body.X - fromX) + Math.Abs(body.Z - fromZ) * 2;
             if (distance < bestDistance)
                 (best, bestDistance) = (player, distance);
         }

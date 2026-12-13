@@ -39,11 +39,15 @@ internal sealed class CampRound
         m_data = data;
         m_bedsidePotions = bedsidePotions;
         var hero = game.Hero;
-        game.Actors.RemoveAll(a => a != hero);
-        hero.Mount = hero.Victim = hero.HeldBy = null;
-        hero.Vx = hero.Vy = 0;
-        hero.Invulnerable = 0;
-        hero.Facing = 1;
+        game.Actors.RemoveAll(a => a.Player == null);
+        foreach (var player in game.Players)
+        {
+            var sleeper = player.Hero;
+            sleeper.Mount = sleeper.Victim = sleeper.HeldBy = null;
+            sleeper.Vx = sleeper.Vy = 0;
+            sleeper.Invulnerable = 0;
+            sleeper.Facing = 1;
+        }
         var spot = data.CampSpawns.First(s => s.Routine == 0x2b0ae);
         hero.X = spot.X;
         // Keep the camp group above the HUD within the captured camera bounds.
@@ -57,7 +61,17 @@ internal sealed class CampRound
         m_frogOrigin = (hero.X - 76, back + 10);
         hero.SetState(FighterState.Sleeping);
         hero.Animation.HoldFrame(game.Character.SleepFrame);
-        var fireX = hero.X + 24;
+        foreach (var player in game.Players.Skip(1))
+        {
+            // The partner beds down on the fire side of the first sleeper.
+            var sleeper = player.Hero;
+            sleeper.X = hero.X + 18 * player.Index;
+            sleeper.Z = game.FindFloor(sleeper.X, hero.Z + 6 * player.Index, keepVisible: true);
+            sleeper.Y = game.Ground(sleeper.X, sleeper.Z);
+            sleeper.SetState(FighterState.Sleeping);
+            sleeper.Animation.HoldFrame(player.Character.SleepFrame);
+        }
+        var fireX = hero.X + 24 + 18 * (game.Players.Count - 1);
         var fire = game.Add(ActorKind.Campfire, Moves.Thief, 0x45, 1, fireX, game.FindFloor(fireX, hero.Z + 2));
         fire.Animation.Play(0x18aa6);
         for (var i = 0; i < bedsidePotions; i++)
@@ -109,6 +123,8 @@ internal sealed class CampRound
         var hero = m_game.Hero;
         if (m_frogTakeoff.HasValue || hero.State == FighterState.Sleeping)
             return;
+        var frogPose = PatrolPose();
+        hero = m_game.NearestTarget(frogPose.X, frogPose.Z);
         var frog = PatrolPose();
         if (m_frogExitDirection == 0)
         {
@@ -136,12 +152,16 @@ internal sealed class CampRound
         if (hero.State == FighterState.Sleeping && m_wakeTick == 0 &&
             (m_bedsidePotions > 0
                 ? m_game.Actors.Count(a => a.Kind == ActorKind.CampPotion && !a.IsGone) < m_bedsidePotions
-                : m_game.Actors.Any(a => a.Kind == ActorKind.Thief && Math.Abs(a.X - hero.X) < 40 && Math.Abs(a.Z - hero.Z) < 12)))
+                : m_game.Actors.Any(a => a.Kind == ActorKind.Thief && m_game.Players.Any(p => Math.Abs(a.X - p.Hero.X) < 40 && Math.Abs(a.Z - p.Hero.Z) < 12))))
             m_wakeTick = Ticks + 20;
         // Wake shortly after the theft, or when a thief approaches an empty-handed hero.
         // Keep a deadline in case terrain prevents the thieves from reaching camp.
         if (hero.State == FighterState.Sleeping && (m_wakeTick > 0 && Ticks >= m_wakeTick || Ticks >= 450))
-            hero.SetState(FighterState.GettingUp, hero.Moves.GetUp);
+        {
+            // Everyone in the camp wakes together.
+            foreach (var player in m_game.Players)
+                player.Hero.SetState(FighterState.GettingUp, player.Hero.Moves.GetUp);
+        }
     }
 
     public void AfterTick()

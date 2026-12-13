@@ -36,9 +36,12 @@ internal sealed class ForestOpening
         m_soldier = game.Add(ActorKind.Villager, Moves.Heninger, 0x18, 1, soldier.X, soldier.Z);
         m_villager.Animation.Play(0xa170);
         m_soldier.Animation.Play(0xa228);
-        game.Hero.X = game.Progress - 32;
-        game.Hero.Z = villager.Z + 16;
-        game.Hero.Y = game.Ground(game.Hero.X, game.Hero.Z);
+        foreach (var player in game.Players)
+        {
+            player.Hero.X = game.Progress - 32 - 26 * player.Index;
+            player.Hero.Z = villager.Z + 16 + 12 * player.Index;
+            player.Hero.Y = game.Ground(player.Hero.X, player.Hero.Z);
+        }
     }
 
     public bool Tick(Game game, bool advanceDialogue)
@@ -102,16 +105,20 @@ internal sealed class ForestOpening
             m_villager.Animation.Tick();
         m_villager.Y = game.Ground(m_villager.X, m_villager.Z);
 
-        var hero = game.Hero;
-        if (time >= 0 && hero.X < m_villager.X - 28)
+        foreach (var player in game.Players)
         {
-            hero.Animation.Play(hero.Moves.Run);
-            hero.X = Math.Min(hero.X + 2.75, m_villager.X - 28);
-            hero.Y = game.Ground(hero.X, hero.Z);
+            var hero = player.Hero;
+            var stopX = m_villager.X - 28 - 26 * player.Index;
+            if (time >= 0 && hero.X < stopX)
+            {
+                hero.Animation.Play(hero.Moves.Run);
+                hero.X = Math.Min(hero.X + 2.75, stopX);
+                hero.Y = game.Ground(hero.X, hero.Z);
+            }
+            else
+                hero.Animation.Play(hero.Moves.Idle);
+            hero.Animation.Tick();
         }
-        else
-            hero.Animation.Play(hero.Moves.Idle);
-        hero.Animation.Tick();
 
         if (time < 146)
             return false;

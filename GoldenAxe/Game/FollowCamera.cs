@@ -38,7 +38,7 @@ internal sealed class FollowCamera
         else
             m_x += (targetX - m_x) * follow;
         m_y += (game.CameraY - m_y) * follow;
-        var feet = game.Project(game.Hero.X, game.Hero.Z, game.Hero.Y);
+        var feet = game.Project(game.CameraSubject.X, game.CameraSubject.Z, game.CameraSubject.Y);
         // Keep the hero in frame while the view catches up to the terrain.
         m_x = Math.Clamp(m_x, targetX, game.CameraX + Math.Clamp(304 - feet.X, 0, 28));
         m_y = Math.Clamp(m_y, game.CameraY + Math.Max(-16, Math.Min(0, 32 - feet.Y)),

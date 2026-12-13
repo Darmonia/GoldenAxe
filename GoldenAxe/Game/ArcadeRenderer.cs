@@ -34,7 +34,7 @@ internal sealed class ArcadeRenderer
     private readonly SunShadow[,] m_sunShadows;
     private readonly byte m_orange, m_darkRed, m_filledRed, m_hudRed, m_hudPink, m_blue, m_lightBlue, m_yellow, m_livesYellow;
     private readonly byte m_slotRim, m_slotWell, m_blueLip, m_blueSide, m_blueDepth;
-    private (int Stage, int Capacity) m_glowLayout;
+    private (int Stage, int Capacity, int PartnerCapacity) m_glowLayout;
     private (byte Strength, int[] Offsets)[] m_hudGlow;
     private readonly byte m_emberCore;
     private readonly byte[] m_campfireWood;
@@ -225,17 +225,17 @@ internal sealed class ArcadeRenderer
             CastleRescue.Draw(screen, game, m_data, this);
         var casting = game.MagicTick >= 0 && game.MagicTick < game.ActiveMagicEffects.Length;
         var flashMagicTargets = game.MagicTargetsFlashing;
-        var sortFloorExplosions = casting && game.Character.MagicKey == "tyris" && game.MagicLevel == 1;
+        var sortFloorExplosions = casting && game.MagicCharacter.MagicKey == "tyris" && game.MagicLevel == 1;
         var floorExplosions = sortFloorExplosions ? FloorExplosions(game) : [];
         var nextExplosion = 0;
         void DrawExplosionsThrough(double depth)
         {
-            while (nextExplosion < floorExplosions.Length && game.Hero.Z + floorExplosions[nextExplosion].Effect[4] <= depth)
+            while (nextExplosion < floorExplosions.Length && game.MagicHero.Z + floorExplosions[nextExplosion].Effect[4] <= depth)
                 DrawMagicVisual(screen, game, floorExplosions[nextExplosion++]);
         }
 
         var behindActors = casting && game.MagicTick >= 48 &&
-            (game.Character.MagicKey == "ax" && game.MagicLevel == 4 || game.Character.MagicKey == "tyris" && game.MagicLevel == 5);
+            (game.MagicCharacter.MagicKey == "ax" && game.MagicLevel == 4 || game.MagicCharacter.MagicKey == "tyris" && game.MagicLevel == 5);
         if (behindActors)
             DrawMagic(screen, game, effects, tint, effectOpacity);
         if (effects)
@@ -614,7 +614,7 @@ internal sealed class ArcadeRenderer
 
     private static (double X, double Y) ProjectMagic(Game game, int[] effect) =>
         effect.Length > 6 && effect[6] == 1 ? (effect[3], effect[5]) :
-            game.ProjectView(game.Hero.X + effect[3], game.Hero.Z + effect[4], game.Hero.Y + effect[5]);
+            game.ProjectView(game.MagicHero.X + effect[3], game.MagicHero.Z + effect[4], game.MagicHero.Y + effect[5]);
 
     private MagicVisual[] FloorExplosions(Game game)
     {
@@ -626,12 +626,12 @@ internal sealed class ArcadeRenderer
 
     private void DrawMagic(PixelScreenData screen, Game game, bool effects, Rgb tint, byte effectOpacity, bool skipFloorExplosions = false)
     {
-        var dwarf = game.Character.MagicKey == "gilius";
+        var dwarf = game.MagicCharacter.MagicKey == "gilius";
         var frame = GetMagicFrame(game.ActiveMagicEffects, game.MagicTick);
         if (effects)
             DrawMagicLighting(screen, game, frame, dwarf, tint, effectOpacity);
 
-        if (game.Character.MagicKey == "tyris" && game.MagicLevel == 3)
+        if (game.MagicCharacter.MagicKey == "tyris" && game.MagicLevel == 3)
         {
             DrawLayer(clouds: true);
             DrawLayer(clouds: false);
@@ -847,7 +847,7 @@ internal sealed class ArcadeRenderer
 
     private void DrawMagicLighting(PixelScreenData screen, Game game, MagicFrame frame, bool dwarf, Rgb tint, byte effectOpacity)
     {
-        var spellColor = game.Character.MagicKey switch
+        var spellColor = game.MagicCharacter.MagicKey switch
         {
             "gilius" => new Rgb(80, 178, 255),
             "tyris" => FireLightColor,
@@ -1513,13 +1513,20 @@ internal sealed class ArcadeRenderer
     {
         var stage = m_data.StageNumber + (game.IsCamp ? 1 : 0);
         var capacity = game.Character.PotionCapacity;
-        if (m_hudGlow == null || m_glowLayout != (stage, capacity))
+        var partnerCapacity = game.IsCoop ? game.Players[1].Character.PotionCapacity : 0;
+        if (m_hudGlow == null || m_glowLayout != (stage, capacity, partnerCapacity))
         {
             // Stamp the actual glyphs and meter silhouette once per layout. Cache just the halo pixels.
             var mask = new PixelScreenData(ArcadeData.Width, MagicMeterTop + 18 + 5, m_data.Palette);
             Text(mask, $"STAGE {stage}", 16, 16, 70, 70);
             Text(mask, "MAGIC", 104, 2, 70, 70);
             Fill(mask, 104, MagicMeterTop, capacity * 10 + 1, 18, 69);
+            if (partnerCapacity > 0)
+            {
+                var partnerLeft = MagicMeterLeft(partnerCapacity, 1);
+                Text(mask, "MAGIC", partnerLeft, 2, 70, 70);
+                Fill(mask, partnerLeft, MagicMeterTop, partnerCapacity * 10 + 1, 18, 69);
+            }
             var glow = new byte[mask.Pixels.Length];
             for (var offset = 0; offset < glow.Length; offset++)
             {
@@ -1539,7 +1546,7 @@ internal sealed class ArcadeRenderer
             }
             m_hudGlow = Enumerable.Range(0, glow.Length).Where(i => glow[i] > 0)
                 .GroupBy(i => glow[i]).Select(g => (g.Key, g.ToArray())).ToArray();
-            m_glowLayout = (stage, capacity);
+            m_glowLayout = (stage, capacity, partnerCapacity);
         }
         foreach (var (strength, offsets) in m_hudGlow)
         {
@@ -1553,11 +1560,24 @@ internal sealed class ArcadeRenderer
     private void DrawHud(PixelScreenData screen, Game game)
     {
         Text(screen, $"STAGE {m_data.StageNumber + (game.IsCamp ? 1 : 0)}", 16, 16, m_hudRed, m_yellow);
-        DrawMagicMeter(screen, game);
+        foreach (var player in game.Players)
+            DrawPlayerHud(screen, game, player);
+    }
+
+    /// <summary>Player one keeps the original lower-left panel; player two mirrors it on the right.</summary>
+    internal static int MagicMeterLeft(int capacity, int playerIndex) =>
+        playerIndex == 0 ? 104 : ArcadeData.Width - 24 - (capacity * 10 + 1);
+
+    private const int SecondPlayerShift = 160;
+
+    private void DrawPlayerHud(PixelScreenData screen, Game game, Player player)
+    {
+        var shift = player.Index * SecondPlayerShift;
+        DrawMagicMeter(screen, game, player);
         for (var bar = 0; bar < Game.HealthSlots; bar++)
         {
-            var amount = Math.Clamp(game.Hero.Health - bar * Game.HealthPerSlot, 0, Game.HealthPerSlot);
-            var left = 128 - (Game.HealthSlots - bar) * 24;
+            var amount = Math.Clamp(player.Hero.Health - bar * Game.HealthPerSlot, 0, Game.HealthPerSlot);
+            var left = 128 + shift - (Game.HealthSlots - bar) * 24;
             var width = amount * 20 / Game.HealthPerSlot;
             Fill(screen, left, 204, 22, 8, m_data.Black);
             Fill(screen, left + 1, 204, 20, 1, m_slotRim);
@@ -1572,26 +1592,26 @@ internal sealed class ArcadeRenderer
                 Fill(screen, left + 2, 209, width - 2, 1, m_blueDepth);
             }
         }
-        DrawLives(screen, game.Lives);
-        DrawHudPortrait(screen, game.Character.PortraitTile);
+        DrawLives(screen, player.Lives, shift);
+        DrawHudPortrait(screen, player.Character.PortraitTile, shift);
 
         // A faint reflection over the side shade keeps the lower edge between indexed palette colours.
         screen.BeginTranslucentSprite((byte)(game.HudOpacity * 0.16));
         for (var bar = 0; bar < Game.HealthSlots; bar++)
         {
-            var width = Math.Clamp(game.Hero.Health - bar * Game.HealthPerSlot, 0, Game.HealthPerSlot) * 20 / Game.HealthPerSlot;
-            Fill(screen, 129 - (Game.HealthSlots - bar) * 24, 210, width, 1, m_blueLip);
+            var width = Math.Clamp(player.Hero.Health - bar * Game.HealthPerSlot, 0, Game.HealthPerSlot) * 20 / Game.HealthPerSlot;
+            Fill(screen, 129 + shift - (Game.HealthSlots - bar) * 24, 210, width, 1, m_blueLip);
         }
         screen.EndTranslucentSprite();
     }
 
-    private void DrawLives(PixelScreenData screen, int lives)
+    private void DrawLives(PixelScreenData screen, int lives, int shift = 0)
     {
         var digits = Math.Max(0, lives).ToString();
         for (var digit = 0; digit < digits.Length; digit++)
         {
             var number = digits[digit] - '0';
-            var left = 136 - (digits.Length - digit) * 8;
+            var left = 136 + shift - (digits.Length - digit) * 8;
             for (var y = 0; y < 16; y++)
             for (var x = 0; x < 8; x++)
             {
@@ -1603,9 +1623,9 @@ internal sealed class ArcadeRenderer
         }
     }
 
-    private void DrawHudPortrait(PixelScreenData screen, int firstTile)
+    private void DrawHudPortrait(PixelScreenData screen, int firstTile, int shift = 0)
     {
-        const int left = 136;
+        var left = 136 + shift;
         const int top = 200;
         var palette = m_data.PortraitPalettes[firstTile];
         for (var y = 0; y < 16; y++)
@@ -1618,13 +1638,13 @@ internal sealed class ArcadeRenderer
         }
     }
 
-    private void DrawMagicMeter(PixelScreenData screen, Game game)
+    private void DrawMagicMeter(PixelScreenData screen, Game game, Player player)
     {
-        const int left = 104;
         const int top = MagicMeterTop;
         const int slotWidth = 10;
         const int height = 18;
-        var hero = game.Character;
+        var hero = player.Character;
+        var left = MagicMeterLeft(hero.PotionCapacity, player.Index);
         Text(screen, "MAGIC", left, 2, m_hudPink, m_hudRed);
         // Pulse the whole background of each occupied tier.
         var pulse = (byte)(96 + 159 * (0.5 + 0.5 * Math.Sin(game.TickCount * Math.PI / 30)));
@@ -1636,7 +1656,7 @@ internal sealed class ArcadeRenderer
             var x = left + start * slotWidth + 1;
             var width = (end - start) * slotWidth - 1;
             Fill(screen, x, top + 1, width, height - 2, m_darkRed);
-            if (game.Potions > start)
+            if (player.Potions > start)
             {
                 if (game.HudOpacity < byte.MaxValue)
                 {
@@ -1657,7 +1677,7 @@ internal sealed class ArcadeRenderer
             }
         }
 
-        for (var slot = 0; slot < game.Potions; slot++)
+        for (var slot = 0; slot < player.Potions; slot++)
         for (var y = 0; y < 8; y++)
         for (var x = 0; x < 8; x++)
         {
