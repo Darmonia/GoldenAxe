@@ -60,11 +60,14 @@ Press a key or the left face button on a connected gamepad to start. At the skul
 | Jump | Space or D | Top face button (Y / △) |
 | Cast magic | Tab or A | Right face button (B / ○) |
 | Dismount | Shift + Space or Shift + D | Left shoulder + Jump |
+| Toggle between CRT and Original | F2 (Fn + F2 on some Macs) | — |
 | Toggle fullscreen | Alt + Enter (Windows/Linux), Command + Return (Mac) | — |
 | Pause or resume | P | Start / Options |
 | Save the start of the current area | F5 | — |
 | Load the saved area | F9 | — |
 | Return from hero selection to the title | Esc | Back / View / Create |
+
+CRT is on by default and softens horizontal pixel transitions while adding scanlines and subtle RGB phosphor stripes. Original shows the unfiltered pixels. The effect fades out at small window sizes to avoid banding.
 
 Leave the title screen idle for 15 seconds to watch a hero play. Press Attack during autoplay to return to the title. Launch with `--mute` for quiet play.
 
