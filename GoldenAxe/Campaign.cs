@@ -86,6 +86,7 @@ internal sealed class Campaign : IDisposable
     /// <summary>A pad that is unplugged gives up its player, who waits for any device to take over.</summary>
     public void GamepadConnectionChanged(int pad, bool connected)
     {
+        InputTrace.Write($"pad {pad} {(connected ? "connected" : "disconnected")}");
         if (connected)
             return;
         m_deviceKeys.Remove(pad);
@@ -135,7 +136,22 @@ internal sealed class Campaign : IDisposable
                 KeyboardFor(owner).SetKey(key, false);
             return;
         }
-        if (!keys.Add(key))
+        // A press with no release in between means a release was lost. Joining must still work then.
+        var repeated = !keys.Add(key);
+        if (InputTrace.Enabled)
+            InputTrace.Write($"down device={device} key={key} repeated={repeated} coop={m_coop} selecting={m_selection != null} interactive={IsInteractive} starter={m_starterDevice?.ToString() ?? "none"}");
+        // On the hero screen the first device to touch the game is the solo player; any other device's Start joins.
+        // This must not depend on what other devices are holding: players often press Start together.
+        if (!m_coop && IsInteractive && m_selection != null)
+        {
+            m_starterDevice ??= device;
+            if (key == Key.P && m_starterDevice is { } first && first != device)
+            {
+                Join(first, device);
+                return;
+            }
+        }
+        if (repeated)
             return;
         var slot = SlotOf(device);
         if (slot is { } held && HeldByAnotherDevice(held, device, key))
@@ -163,12 +179,6 @@ internal sealed class Campaign : IDisposable
             Adopt(device);
             return;
         }
-        // On the hero screen, Start (or P) on a second device brings in the second player.
-        if (key == Key.P && !m_coop && IsInteractive && m_selection != null && m_starterDevice is { } first && first != device)
-        {
-            Join(first, device);
-            return;
-        }
         if (key == Key.P && CanPause)
             KeyboardFor(slot.Value).SetKey(key, true);
         else if (m_pause.Paused)
@@ -190,6 +200,7 @@ internal sealed class Campaign : IDisposable
 
     private void Join(int first, int second)
     {
+        InputTrace.Write($"join first={first} second={second}");
         m_coop = true;
         m_selectingSlot = 0;
         m_slotDevice[0] = first;

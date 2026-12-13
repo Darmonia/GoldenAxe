@@ -78,7 +78,7 @@ Two people can play together on one screen, each with their own hero, health, li
 2. While the skull is showing, player 2 presses **P** (keyboard) or **Start / Options** (gamepad) on a *different* device. The top of the screen changes to "PLAYER 1".
 3. Player 1 chooses a hero with Attack. The skull turns again for player 2, who picks one of the other two heroes.
 
-Any mix works: two gamepads, or one keyboard and one gamepad. Each device only controls its own hero, with the same controls as in the table above. A single keyboard cannot be shared by two players.
+Any mix works: two gamepads, or one keyboard and one gamepad. Each device only controls its own hero, with the same controls as in the table above. A single keyboard cannot be shared by two players. Joining works even if player 1 is still holding Start. To see which device pressed what, set the `GOLDENAXE_INPUT_LOG` environment variable to a file path before launching; the game then appends its input routing decisions to that file.
 
 What changes when two people play:
 
