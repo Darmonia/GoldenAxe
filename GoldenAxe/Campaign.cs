@@ -100,6 +100,13 @@ internal sealed class Campaign : IDisposable
             m_starterDevice = null;
     }
 
+    // Both players' pending taps and held keys; the physical key bookkeeping per device is left alone.
+    private void ClearControllers()
+    {
+        m_keyboard.Clear();
+        m_partnerKeyboard.Clear();
+    }
+
     private KeyboardController KeyboardFor(int slot) => slot == 0 ? m_keyboard : m_partnerKeyboard;
 
     // Until two players have joined, every device plays player one, as in a solo game.
@@ -294,7 +301,7 @@ internal sealed class Campaign : IDisposable
                 m_map.Draw(m_pixels, null, double.PositiveInfinity);
                 m_map.Dispose();
                 m_map = null;
-                m_keyboard.Clear();
+                ClearControllers();
                 FinishMap();
                 return;
             }
@@ -305,7 +312,7 @@ internal sealed class Campaign : IDisposable
             if (m_introTicks > 0)
             {
                 if (--m_introTicks == 0)
-                    m_keyboard.Clear();
+                    ClearControllers();
                 continue;
             }
             if (m_titleSeconds.HasValue)
@@ -341,7 +348,7 @@ internal sealed class Campaign : IDisposable
             m_game.TickPlayers(IsInteractive ? ReadInputs() : [m_controller.Read(m_game)]);
             if ((m_game.Complete || m_game.GameOver) && ++m_endTicks >= EndDelayTicks(m_game))
             {
-                m_keyboard.Clear();
+                ClearControllers();
                 if (m_game.GameOver)
                 {
                     StartCycle();
@@ -465,13 +472,18 @@ internal sealed class Campaign : IDisposable
         m_introTicks = 0;
         m_titleSeconds = null;
         // A co-op save keeps the pairing already made, or waits for the second controller to press a button.
-        var wasPaired = m_coop && m_slotDevice.All(d => d != null);
+        var previous = m_coop ? m_slotDevice.ToArray() : new int?[Player.MaxPlayers];
         m_coop = checkpoint.Partner != null;
         m_starterDevice = device;
         if (!m_coop)
             m_slotDevice.AsSpan().Clear();
-        else if (!wasPaired)
-            (m_slotDevice[0], m_slotDevice[1]) = (device, null);
+        else
+        {
+            // Keep whoever is already playing. The loading device fills a free slot if it is not one of them.
+            previous.CopyTo(m_slotDevice, 0);
+            if (!previous.Contains(device) && Array.IndexOf(previous, null) is var free and >= 0)
+                m_slotDevice[free] = device;
+        }
         LoadArea(checkpoint.Area);
         m_album = new VictoryAlbum();
         BeginArea(Game.StartFrom(checkpoint, m_data));
@@ -512,7 +524,7 @@ internal sealed class Campaign : IDisposable
         m_titleSeconds = null;
         m_controller = demo ? new CodedController() : null;
         m_selection = HeroSelection.Load(m_data, HeroPreference.Selected, demo, m_game.PlaySound);
-        m_keyboard.Clear();
+        ClearControllers();
     }
 
     private void StartGame(int hero, int? partner = null)

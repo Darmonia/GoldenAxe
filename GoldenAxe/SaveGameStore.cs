@@ -60,7 +60,7 @@ internal sealed class SaveGameStore(string file)
             if (!File.Exists(file))
                 return null;
             var text = File.ReadAllText(file);
-            var version = (int?)JObject.Parse(text)["Version"];
+            var version = JObject.Parse(text)["Version"] is { Type: JTokenType.Integer } token ? (long?)token : null;
             AreaCheckpoint checkpoint;
             if (version == SoloVersion)
             {
@@ -85,7 +85,7 @@ internal sealed class SaveGameStore(string file)
                 return null;
             return checkpoint.IsValid ? checkpoint : null;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidCastException or OverflowException)
         {
             System.Diagnostics.Trace.TraceWarning(e.Message);
             return null;

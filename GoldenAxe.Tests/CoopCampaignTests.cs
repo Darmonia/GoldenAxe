@@ -315,6 +315,57 @@ public class CoopCampaignTests
     }
 
     [Test]
+    public void LoadingASaveKeepsTheOtherPlayersController()
+    {
+        // The pad starts the game as player one; the keyboard joins as player two.
+        Tap(PadA, Key.LeftCtrl);
+        m_campaign.SetKey(Key.P, true);
+        m_campaign.SetKey(Key.P, false);
+        Assert.That(Field<bool>("m_coop"), Is.True);
+        Assert.That(m_store.Save(new AreaCheckpoint(0, 0, 48, 2, 1) { Partner = new PlayerCheckpoint(2, 48, 2, 1) }), Is.True);
+        m_campaign.GamepadConnectionChanged(PadA, connected: false);
+        m_campaign.SetKey(Key.F9, true);
+        m_campaign.SetKey(Key.F9, false);
+        m_campaign.Update(1.0 / 60);
+        Assert.That(Game.IsCoop, Is.True);
+        Run(0.1);
+        Assert.That(Field<PauseScreen>("m_pause").Paused, Is.True, "Player one's slot is empty.");
+        Tap(PadC, Key.LeftCtrl);
+        Run(2);
+        for (var i = 0; i < 20 && Game.Opening != null; i++)
+        {
+            Tap(PadC, Key.LeftCtrl);
+            Run(2);
+        }
+        var (one, two) = (Game.Players[0].Hero, Game.Players[1].Hero);
+        var (oneX, twoX) = (one.X, two.X);
+        m_campaign.SetKey(Key.Right, true);
+        Run(0.4);
+        m_campaign.SetKey(Key.Right, false);
+        Assert.That(two.X, Is.GreaterThan(twoX), "The keyboard is still player two.");
+        Assert.That(one.X, Is.EqualTo(oneX));
+    }
+
+    [Test]
+    public void APlayerWhoIsOutSitsOutTheCamp()
+    {
+        var data = new ArcadeData(ArcadeData.AssetDirectory, 0);
+        var game = new Game(data, 0, new Random(5), partner: 1);
+        var (one, two) = (game.Players[0], game.Players[1]);
+        two.Out = true;
+        two.Hero.Health = 0;
+        typeof(Game).GetProperty(nameof(Game.Complete))!.SetValue(game, true);
+        game.StartCamp();
+        Assert.That(game.IsCamp, Is.True);
+        Assert.That(one.Hero.State, Is.EqualTo(FighterState.Sleeping));
+        Assert.That(two.Hero.State, Is.Not.EqualTo(FighterState.Sleeping));
+        for (var i = 0; i < 500; i++)
+            game.TickPlayers([default, new GameInput(X: 1, Attack: true)]);
+        Assert.That(two.Hero.State, Is.Not.EqualTo(FighterState.GettingUp));
+        Assert.That(two.Hero.Health, Is.Zero);
+    }
+
+    [Test]
     public void SoloSavesStayInTheOriginalFormatAndCoopSavesAreVersionTwo()
     {
         var solo = new AreaCheckpoint(1, 2, 30, 1, 3);
@@ -335,6 +386,11 @@ public class CoopCampaignTests
     [TestCase("{\"Version\":2,\"Area\":0,\"Hero\":0,\"Health\":48,\"Lives\":2,\"Potions\":1,\"Partner\":{\"Hero\":0,\"Health\":48,\"Lives\":2,\"Potions\":1}}")]
     [TestCase("{\"Version\":2,\"Area\":0,\"Hero\":0,\"Health\":48,\"Lives\":2,\"Potions\":1,\"Partner\":{\"Hero\":9,\"Health\":48,\"Lives\":2,\"Potions\":1}}")]
     [TestCase("{\"Version\":3,\"Area\":0,\"Hero\":0,\"Health\":48,\"Lives\":2,\"Potions\":1}")]
+    [TestCase("{\"Version\":2147483648,\"Area\":0,\"Hero\":0,\"Health\":48,\"Lives\":2,\"Potions\":1}")]
+    [TestCase("{\"Version\":99999999999999999999999999,\"Area\":0}")]
+    [TestCase("{\"Version\":[]}")]
+    [TestCase("{\"Version\":\"2\"}")]
+    [TestCase("[]")]
     public void DamagedOrDuplicatedCoopSavesAreRejectedWithoutThrowing(string json)
     {
         Directory.CreateDirectory(m_folder);

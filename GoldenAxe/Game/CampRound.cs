@@ -28,6 +28,7 @@ internal sealed class CampRound
     private (int Tick, double X, double Z, double Ground)? m_frogTakeoff;
     private int m_wakeTick;
     private int? m_clearedAt;
+    private Fighter Anchor => m_game.Players.First(p => !p.Out).Hero;
     public int Ticks { get; private set; }
     public bool TimeExpired => Ticks >= TimeLimit;
     public int DepthOffset { get; }
@@ -38,9 +39,11 @@ internal sealed class CampRound
         m_game = game;
         m_data = data;
         m_bedsidePotions = bedsidePotions;
-        var hero = game.Hero;
+        // A player with no lives left sits the camp out; the first player still in the game anchors the scene.
+        var campers = game.Players.Where(p => !p.Out).ToList();
+        var hero = campers[0].Hero;
         game.Actors.RemoveAll(a => a.Player == null);
-        foreach (var player in game.Players)
+        foreach (var player in campers)
         {
             var sleeper = player.Hero;
             sleeper.Mount = sleeper.Victim = sleeper.HeldBy = null;
@@ -61,17 +64,17 @@ internal sealed class CampRound
         m_frogOrigin = (hero.X - 76, back + 10);
         hero.SetState(FighterState.Sleeping);
         hero.Animation.HoldFrame(game.Character.SleepFrame);
-        foreach (var player in game.Players.Skip(1))
+        foreach (var player in campers.Skip(1))
         {
             // The partner beds down on the fire side of the first sleeper.
             var sleeper = player.Hero;
-            sleeper.X = hero.X + 18 * player.Index;
-            sleeper.Z = game.FindFloor(sleeper.X, hero.Z + 6 * player.Index, keepVisible: true);
+            sleeper.X = hero.X + 18 * campers.IndexOf(player);
+            sleeper.Z = game.FindFloor(sleeper.X, hero.Z + 6 * campers.IndexOf(player), keepVisible: true);
             sleeper.Y = game.Ground(sleeper.X, sleeper.Z);
             sleeper.SetState(FighterState.Sleeping);
             sleeper.Animation.HoldFrame(player.Character.SleepFrame);
         }
-        var fireX = hero.X + 24 + 18 * (game.Players.Count - 1);
+        var fireX = hero.X + 24 + 18 * (campers.Count - 1);
         var fire = game.Add(ActorKind.Campfire, Moves.Thief, 0x45, 1, fireX, game.FindFloor(fireX, hero.Z + 2));
         fire.Animation.Play(0x18aa6);
         for (var i = 0; i < bedsidePotions; i++)
@@ -120,7 +123,7 @@ internal sealed class CampRound
 
     private void UpdateFrog()
     {
-        var hero = m_game.Hero;
+        var hero = Anchor;
         if (m_frogTakeoff.HasValue || hero.State == FighterState.Sleeping)
             return;
         var frogPose = PatrolPose();
@@ -143,7 +146,7 @@ internal sealed class CampRound
     public void BeforeTick()
     {
         Ticks++;
-        var hero = m_game.Hero;
+        var hero = Anchor;
         if (Ticks == 150)
         {
             foreach (var spawn in m_data.CampSpawns.Where(s => s.Routine is 0x17c7c or 0x17d00 or 0x17d24))
@@ -152,14 +155,14 @@ internal sealed class CampRound
         if (hero.State == FighterState.Sleeping && m_wakeTick == 0 &&
             (m_bedsidePotions > 0
                 ? m_game.Actors.Count(a => a.Kind == ActorKind.CampPotion && !a.IsGone) < m_bedsidePotions
-                : m_game.Actors.Any(a => a.Kind == ActorKind.Thief && m_game.Players.Any(p => Math.Abs(a.X - p.Hero.X) < 40 && Math.Abs(a.Z - p.Hero.Z) < 12))))
+                : m_game.Actors.Any(a => a.Kind == ActorKind.Thief && m_game.Players.Any(p => !p.Out && Math.Abs(a.X - p.Hero.X) < 40 && Math.Abs(a.Z - p.Hero.Z) < 12))))
             m_wakeTick = Ticks + 20;
         // Wake shortly after the theft, or when a thief approaches an empty-handed hero.
         // Keep a deadline in case terrain prevents the thieves from reaching camp.
         if (hero.State == FighterState.Sleeping && (m_wakeTick > 0 && Ticks >= m_wakeTick || Ticks >= 450))
         {
             // Everyone in the camp wakes together.
-            foreach (var player in m_game.Players)
+            foreach (var player in m_game.Players.Where(p => !p.Out))
                 player.Hero.SetState(FighterState.GettingUp, player.Hero.Moves.GetUp);
         }
     }

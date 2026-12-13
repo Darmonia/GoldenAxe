@@ -2513,7 +2513,7 @@ internal sealed class Game
 
     private ArcadeSound DeathVoice(Fighter target) => target.Kind switch
     {
-        ActorKind.Hero => Character.MagicKey switch
+        ActorKind.Hero => (target.Player ?? m_players[0]).Character.MagicKey switch
         {
             "tyris" => ArcadeSound.TyrisDeath,
             "gilius" => ArcadeSound.GiliusDeath,

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 namespace GoldenAxe;
 
@@ -21,9 +22,11 @@ internal sealed class VictoryAlbum
     public void Consider(Game game, PixelScreenData screen, ArcadeRenderer renderer)
     {
         if (game.TickCount % 4 != 0 || game.TickCount < 36 || game.Opening != null ||
-            game.GameOver || game.Complete || game.Hero.Health <= 0) return;
+            game.GameOver || game.Complete) return;
 
-        var hero = game.Hero;
+        // Frame whichever hero is still standing.
+        if (game.Players.FirstOrDefault(p => p.IsAlive) is not { } player) return;
+        var hero = player.Hero;
         var feet = game.ProjectView(hero.X, hero.Z, hero.Y);
         if (feet.X is < 14 or > 306 || feet.Y is < 60 or > 210) return;
         Fighter subject = null;
