@@ -1402,7 +1402,7 @@ public class GoldenAxeGameplayTests
         game.PlaySound = (sound, _) => sounds.Add(sound);
         // Align the end of recovery with this knight's four-frame decision phase.
         var ticksUntilStanding = 1 + ((knight.Id - game.TickCount - 3) & 3);
-        knight.StateTicks = 24 - ticksUntilStanding;
+        knight.StateTicks = knight.GetUpDuration - ticksUntilStanding;
         for (var tick = 0; tick < ticksUntilStanding; tick++)
             game.Tick(default);
         Assert.That(knight.State, Is.EqualTo(FighterState.Idle));
@@ -2240,6 +2240,113 @@ public class GoldenAxeGameplayTests
         Assert.That(enemy.State, Is.EqualTo(FighterState.Falling));
         Assert.That(enemy.Z, Is.GreaterThanOrEqualTo(4320));
         Assert.That(enemy.Health, Is.EqualTo(16));
+    }
+
+    [Test]
+    public void CombatKnockdownsUseEachEnemysArcadeFlightAndGetUpPoses()
+    {
+        // Ticks are relative to first contact, as in the set 6 captures.
+        foreach (var (kind, moves, flat, sitting, crouching, standingTick) in new[]
+        {
+            (ActorKind.Heninger, Moves.Heninger, 158, 159, 160, 107),
+            (ActorKind.Longmoan, Moves.Longmoan, 1000, 1005, 994, 123),
+            (ActorKind.Amazon, Moves.Amazon, 758, 759, 760, 107),
+            (ActorKind.Skeleton, Moves.Skeleton, 820, 821, 822, 123),
+            (ActorKind.Skeleton, Moves.ArmouredSkeleton, 820, 821, 822, 123),
+            (ActorKind.BadBrother, Moves.Brother, 265, 266, 267, 107),
+            (ActorKind.Knight, Moves.Knight, 1113, 1111, 1112, 99),
+            (ActorKind.DeathAdder, Moves.DeathAdder, 426, 427, 428, 107)
+        })
+        {
+            var game = new Game(m_areas[0]);
+            var hero = game.Hero;
+            hero.X = game.Progress + 110;
+            hero.Z = 4263;
+            hero.Y = game.Ground(hero.X, hero.Z);
+            var enemy = game.Add(kind, moves, 0x1b, 48, hero.X + 52, hero.Z);
+            enemy.Cooldown = 1000;
+            enemy.Facing = -1;
+            hero.Facing = 1;
+            hero.SetState(FighterState.Attacking, game.Character.Back, attack: true);
+            hero.Animation.Seek(6);
+            int[] heights = kind == ActorKind.Knight
+                ? [3, 5, 7, 9, 11, 13, 14, 15, 16, 16, 16, 16, 16, 16, 15, 14, 13, 11, 9, 7, 5, 3, 0]
+                : [4, 7, 10, 13, 16, 19, 21, 23, 25, 26, 27, 28, 29, 30, 30, 30, 30, 29, 28, 27, 26, 25, 23, 21, 19, 16, 13, 10, 7, 4, 0];
+            var landing = heights.Length - 1;
+            var speed = kind == ActorKind.Heninger ? 1.5 : 3;
+            var start = enemy.X;
+            for (var tick = 0; tick <= standingTick; tick++)
+            {
+                game.Tick(default);
+                var context = $"{kind} at tick {tick}";
+                if (tick <= landing)
+                {
+                    var ground = ArcadeRenderer.SnapSpriteCoordinate(hero.Y);
+                    Assert.That(ground - ArcadeRenderer.SnapSpriteCoordinate(enemy.Y), Is.EqualTo(heights[tick]), context);
+                }
+                if (tick == landing)
+                {
+                    Assert.That(enemy.State, Is.EqualTo(FighterState.Down), context);
+                    Assert.That(enemy.X - start, Is.EqualTo(speed * (landing + 1)), context);
+                }
+                if (tick >= landing + 2 && tick < landing + 62)
+                    Assert.That(enemy.Animation.Current.Frame, Is.EqualTo(flat), context);
+                if (tick == landing + 62)
+                    Assert.That(enemy.Animation.Current.Frame, Is.EqualTo(sitting), context);
+                if (tick == standingTick - 1)
+                    Assert.That(enemy.Animation.Current.Frame, Is.EqualTo(crouching), context);
+            }
+            Assert.That(enemy.State, Is.EqualTo(kind == ActorKind.DeathAdder ? FighterState.Attacking : FighterState.Idle));
+        }
+    }
+
+    [Test]
+    public void ValkyrieShowsBothRecoilPosesBeforeRecovering()
+    {
+        var game = new Game(m_areas[0]);
+        var hero = game.Hero;
+        var enemy = game.Add(ActorKind.Amazon, Moves.Amazon, 0x63, 16, hero.X + 42, hero.Z);
+        enemy.Cooldown = 1000;
+        for (var tick = 0; tick < 30 && enemy.State != FighterState.Hurt; tick++)
+            game.Tick(new GameInput(Attack: true));
+        for (var tick = 0; tick < 75; tick++)
+        {
+            Assert.That(enemy.State, Is.EqualTo(FighterState.Hurt));
+            Assert.That(enemy.Animation.Current.Frame, Is.EqualTo(tick < 16 ? 754 : 753), $"Tick {tick}");
+            game.Tick(default);
+        }
+        Assert.That(enemy.State, Is.EqualTo(FighterState.Idle));
+    }
+
+    [TestCase(1, 8)]
+    [TestCase(-1, 16)]
+    public void SoldierKnockbackMatchesArcadeFlightAndLanding(int direction, int health)
+    {
+        var game = new Game(m_areas[0]);
+        var hero = game.Hero;
+        hero.X = game.Progress + 150;
+        hero.Z = 4263;
+        hero.Y = game.Ground(hero.X, hero.Z);
+        var enemy = game.Add(ActorKind.Heninger, Moves.Heninger, 0x1b, health, hero.X + direction * 52, hero.Z);
+        enemy.Cooldown = 1000;
+        enemy.Facing = -direction;
+        hero.SetState(FighterState.Attacking, game.Character.Back, attack: true);
+        hero.Facing = direction;
+        hero.Animation.Seek(6);
+        var start = enemy.X;
+        for (var tick = 0; tick <= 32; tick++)
+        {
+            game.Tick(default);
+            var frame = tick switch { < 8 => 150, < 24 => 161, < 32 => 162, _ => 158 };
+            Assert.That(enemy.Animation.Current.Frame, Is.EqualTo(frame), $"Tick {tick}");
+            Assert.That(enemy.X, Is.EqualTo(start + direction * 1.5 * Math.Min(tick + 1, 31)));
+            Assert.That(enemy.State, Is.EqualTo(tick < 30 ? FighterState.Flying : FighterState.Down));
+            if (tick == 15)
+                Assert.That(hero.Y - enemy.Y, Is.EqualTo(30));
+            if (tick >= 30)
+                Assert.That(enemy.Y, Is.EqualTo(game.Ground(enemy.X, enemy.Z)));
+        }
+        Assert.That(enemy.Health, Is.EqualTo(health - 8));
     }
 
     [Test]

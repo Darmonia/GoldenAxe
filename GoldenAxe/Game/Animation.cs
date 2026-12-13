@@ -27,6 +27,16 @@ internal sealed class Animation
     public AnimationStep[] Steps { get; private set; }
     public AnimationStep Current => Steps[Index];
     public AnimationStep PreviousPose { get; private set; }
+    public int ScriptTicks
+    {
+        get
+        {
+            var ticks = 0;
+            foreach (var step in Steps)
+                ticks += step.Duration;
+            return ticks;
+        }
+    }
     public int PoseTicks { get; private set; }
     public int StepTicks => Current.Duration - m_remaining;
     public Animation(ArcadeData data) => m_data = data;

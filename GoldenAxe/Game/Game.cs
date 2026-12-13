@@ -56,7 +56,6 @@ internal sealed class Game
     private const int BargeSpeed = 4;
     private const int HeroBargeTravelTicks = 23;
     internal const int HeroBargeDistance = HeroBargeTravelTicks * BargeSpeed;
-    private const int KnockdownTicks = 36;
     private const int EnemyKnockdownVariation = 2;
     internal readonly record struct DustPuff(double X, double Z, double Y, double Spread, int Tick, bool Heavy, bool Running = false);
     internal readonly record struct LightningMark(double X, double Z, double Y, int Facing, int Tick);
@@ -1388,7 +1387,8 @@ internal sealed class Game
                     UpdateThrow(actor);
                 return;
             case FighterState.Hurt:
-                actor.Animation.Tick();
+                if (actor.Moves.FollowUpHurt == 0 || actor.StateTicks > 1)
+                    actor.Animation.Tick();
                 if (actor.StateTicks >= actor.HurtDuration)
                     actor.SetState(FighterState.Idle, actor.Moves.Idle);
                 return;
@@ -1408,6 +1408,12 @@ internal sealed class Game
                 var thrownByKnight = actor == Hero && actor.Animation.Address == Character.ThrownByKnight;
                 if (thrownByKnight)
                     actor.Animation.Tick();
+                else if (actor.CombatKnockback)
+                {
+                    // Impact already moves the victim on tick one. Count the first pose from there.
+                    if (actor.StateTicks > 1 && actor.Animation.Current.Duration != 255)
+                        actor.Animation.Tick();
+                }
                 else if (actor.StateTicks % 8 == 0)
                     actor.Animation.Seek(Math.Min(actor.Animation.Index + 1, actor.Animation.Steps.Length - 2));
                 var knockdownFloor = Ground(actor.X, actor.Z);
@@ -1419,12 +1425,18 @@ internal sealed class Game
                         EmitSound(actor.Health == 0 ? DeathVoice(actor) : ArcadeSound.CrushingBlow, actor);
                     }
                     actor.Y = knockdownFloor;
-                    actor.Animation.Seek(actor.Animation.Steps.Length - 1);
+                    if (!actor.CombatKnockback)
+                        actor.Animation.Seek(actor.Animation.Steps.Length - 1);
                     LandKnockdown(actor);
                 }
                 return;
             case FighterState.Down:
-                if (actor.StateTicks >= KnockdownTicks + (actor.Health > 0 ? actor.KnockdownVariation : 0))
+                if (actor.StateTicks == 2 && actor.IsEnemy && actor.Animation.Address == actor.Moves.Collapse)
+                {
+                    actor.Animation.Play(actor.Moves.GetUp);
+                    actor.Animation.Seek(1);
+                }
+                if (actor.StateTicks >= actor.DownTicks)
                 {
                     if (actor.Health <= 0)
                         Die(actor);
@@ -1437,12 +1449,10 @@ internal sealed class Game
                 }
                 return;
             case FighterState.GettingUp:
-                // Hero recovery runs from sitting up (last step) to crouching (step zero), then stands.
-                // Stop before the script loops back through its flat-on-back hold.
-                if (actor.Kind == ActorKind.Hero ? actor.Animation.Index != 0 :
-                    !actor.IsEnemy || actor.Animation.Index < actor.Animation.Steps.Length - 1)
+                // Enemies wrap through step zero. The hero holds that crouch until standing.
+                if (actor != Hero || actor.Animation.Index != 0)
                     actor.Animation.Tick();
-                if (actor.StateTicks >= 24)
+                if (actor.StateTicks >= actor.GetUpDuration)
                 {
                     actor.Invulnerable = actor == Hero ? 70 : 20;
                     if (actor.Kind == ActorKind.Knight)
@@ -2385,10 +2395,21 @@ internal sealed class Game
         if (knock || target.Health == 0 || target.Hits >= 3)
         {
             target.Hits = 0;
-            target.Vx = -target.Facing * 2.5;
-            target.Vy = -4.5;
-            target.Y -= 1;
-            target.SetState(FighterState.Flying, target.Moves.Fly);
+            if (target.IsEnemy)
+            {
+                // Heninger travels half as far. Knights follow a lower, 23-step arc.
+                target.Vx = -target.Facing * (target.Kind == ActorKind.Heninger ? 1.5 : 3);
+                target.Vy = target.Kind == ActorKind.Knight ? -2.75 : -3.75;
+                target.SetState(FighterState.Flying, target.Moves.Collapse);
+                target.CombatKnockback = true;
+            }
+            else
+            {
+                target.Vx = -target.Facing * 2.5;
+                target.Vy = -4.5;
+                target.Y -= 1;
+                target.SetState(FighterState.Flying, target.Moves.Fly);
+            }
             target.Animation.Seek(1);
         }
         else
@@ -2450,11 +2471,19 @@ internal sealed class Game
             ? ArcadeSound.HeavyLand : ArcadeSound.Land, actor);
         if (actor.IsEnemy || actor.Kind == ActorKind.Hero)
         {
+            actor.DownTicks = Fighter.DefaultDownTicks;
             if (actor.IsEnemy && actor.Health > 0)
-                actor.KnockdownVariation = m_random.Next(-EnemyKnockdownVariation, EnemyKnockdownVariation + 1);
-            actor.SetState(FighterState.Down, actor.Moves.GetUp);
-            // Recovery scripts hold their grounded back pose in the second frame.
-            actor.Animation.Seek(1);
+                actor.DownTicks = actor.CombatKnockback
+                    ? 2 + m_data.Animations[actor.Moves.GetUp][1].Duration
+                    : actor.DownTicks + m_random.Next(-EnemyKnockdownVariation, EnemyKnockdownVariation + 1);
+            // Hold the impact pose for two ticks before settling flat on the ground.
+            if (actor.CombatKnockback)
+                actor.SetState(FighterState.Down);
+            else
+            {
+                actor.SetState(FighterState.Down, actor.Moves.GetUp);
+                actor.Animation.Seek(1);
+            }
         }
         else
             actor.SetState(FighterState.Down);
