@@ -91,8 +91,10 @@ internal sealed class Game
 
     // The arcade lowers its volume register from 0x40 past 0x20, one step every four frames.
     internal bool BossMusicReady => m_bossMusicFadeStart is { } start && TickCount - start >= 132;
-    private Fighter m_meleeLeft;
-    private Fighter m_meleeRight;
+    private readonly Fighter[] m_meleeLeft = new Fighter[Player.MaxPlayers];
+    private readonly Fighter[] m_meleeRight = new Fighter[Player.MaxPlayers];
+    private readonly List<Player> m_players = [];
+    private Player m_caster;
     private int? m_openingFinishedTick;
     public byte HudOpacity
     {
@@ -108,8 +110,17 @@ internal sealed class Game
     }
 
     public ForestOpening Opening { get; private set; }
-    public HeroDefinition Character { get; }
-    public int[][][][] MagicEffects => m_data.Magic[Character.MagicKey];
+    public int[][][][] MagicEffects => m_data.Magic[MagicCharacter.MagicKey];
+    /// <summary>One entry for a solo game, two for local co-op.</summary>
+    internal IReadOnlyList<Player> Players => m_players;
+    internal bool IsCoop => m_players.Count > 1;
+    /// <summary>The first player. Use <see cref="Players"/> when behaviour must apply to everyone.</summary>
+    public HeroDefinition Character => m_players[0].Character;
+    public Fighter Hero => m_players[0].Hero;
+    /// <summary>Whoever is casting, or last cast, a spell. Magic is a global event that freezes both players.</summary>
+    internal Player MagicCaster => m_caster ?? m_players[0];
+    internal Fighter MagicHero => MagicCaster.Hero;
+    internal HeroDefinition MagicCharacter => MagicCaster.Character;
     public List<Fighter> Actors { get; } = [];
     public IReadOnlyList<DustPuff> LandingDust => m_landingDust;
     public IReadOnlyList<LightningMark> LightningTrail => m_lightningTrail;
@@ -125,7 +136,6 @@ internal sealed class Game
 
     private bool IsSkeletonMound(SpawnDefinition spawn) =>
         AreaIndex == 3 && spawn.Routine == 0x23bda || AreaIndex == 4 && spawn.Routine == 0x2538a;
-    public Fighter Hero { get; }
     public int TickCount { get; private set; }
     public bool RescuingCaptives => Complete && AreaIndex == ArcadeData.AreaCount - 1 && !IsCamp;
     public int EndStateTicks { get; private set; }
@@ -144,15 +154,15 @@ internal sealed class Game
             const int lowerDeckCameraX = -7 - 38 * 8;
             if (AreaIndex != 4 || IsCamp || CameraX <= lowerDeckCameraX)
                 return CameraX;
-            var body = Hero.Mount ?? Hero;
+            var body = CameraSubject;
             return Ground(body.X, body.Z) is >= 4800 and < 5248 ? lowerDeckCameraX : CameraX;
         }
     }
     public FollowCamera ViewCamera { get; } = new();
     public int AreaIndex => m_data.AreaIndex;
     public double Progress => 4096 - CameraX - 7;
-    public int Potions { get; private set; } = 1;
-    public int Lives { get; private set; } = StartingLives;
+    public int Potions { get => m_players[0].Potions; private set => m_players[0].Potions = value; }
+    public int Lives { get => m_players[0].Lives; private set => m_players[0].Lives = value; }
     public int Kills { get; private set; }
     public int Throws { get; private set; }
     public bool Complete { get; private set; }
@@ -161,6 +171,38 @@ internal sealed class Game
     internal int BottomFeetLimit => IsCamp ? 196 : ArcadeData.Height - 2;
     public bool GameOver { get; private set; }
     internal Action<ArcadeSound, float> PlaySound { get; set; }
+
+    internal Player PlayerOf(Fighter fighter) => fighter.Player ?? fighter.Rider?.Player;
+
+    /// <summary>The living player's body (hero or mount) closest to a point, or the first player's if all are down.</summary>
+    internal Fighter NearestTarget(Fighter from)
+    {
+        Player best = null;
+        var bestDistance = double.PositiveInfinity;
+        foreach (var player in m_players)
+        {
+            if (!player.IsAlive)
+                continue;
+            var body = player.Body;
+            var distance = Math.Abs(body.X - from.X) + Math.Abs(body.Z - from.Z) * 2;
+            if (distance < bestDistance)
+                (best, bestDistance) = (player, distance);
+        }
+        return (best ?? m_players[0]).Body;
+    }
+
+    /// <summary>The camera follows whichever living player is furthest ahead, like the arcade scroll.</summary>
+    internal Fighter CameraSubject
+    {
+        get
+        {
+            Player lead = null;
+            foreach (var player in m_players)
+                if (player.IsAlive && (lead == null || player.Body.X > lead.Body.X))
+                    lead = player;
+            return (lead ?? m_players[0]).Body;
+        }
+    }
 
     internal void EmitSound(ArcadeSound sound, Fighter source = null)
     {
@@ -176,11 +218,11 @@ internal sealed class Game
     public int MagicDuration => Math.Max(60, ActiveMagicEffects.Length);
     public int MagicShakeStart { get; private set; }
     public bool MagicTargetsFlashing => MagicTick >= MagicShakeStart &&
-        (Character.MagicKey == "gilius" ? LightningCage.SampleTick(this) >= 66 : MagicTick >= m_magicPeak);
+        (MagicCharacter.MagicKey == "gilius" ? LightningCage.SampleTick(this) >= 66 : MagicTick >= m_magicPeak);
     public int[][][] ActiveMagicEffects { get; private set; } = [];
     private bool FinalWaveSpawned => m_stopIndex == m_data.Stops.Length - 1 && m_spawnIndex == m_data.Spawns.Length;
     public bool GoVisible { get; private set; }
-    public bool CanAdvance => !IsCamp && !Complete && !GameOver && Hero.Health > 0 && !FinalWaveSpawned && Progress < m_data.Stops[m_stopIndex] &&
+    public bool CanAdvance => !IsCamp && !Complete && !GameOver && m_players.Any(p => p.IsAlive) && !FinalWaveSpawned && Progress < m_data.Stops[m_stopIndex] &&
         !Actors.Any(a => a.IsEnemy && !a.IsGone);
     public int BossPaletteTick { get; private set; } = -1;
     public bool Boss => Progress >= m_data.Stops[^1];
@@ -189,17 +231,26 @@ internal sealed class Game
         m_data.Spawns.Skip(m_spawnIndex).TakeWhile(s => s.Trigger <= Math.Min(Progress + 64, m_data.Stops[m_stopIndex]))
             .Any(s => s.IsEnemy));
 
-    public Game(ArcadeData data, int character = 0, Random random = null, bool startInCamp = false, bool playOpening = false)
+    public Game(ArcadeData data, int character = 0, Random random = null, bool startInCamp = false, bool playOpening = false, int? partner = null)
     {
         m_data = data;
         m_random = random ?? Random.Shared;
-        Character = HeroDefinition.All[Math.Clamp(character, 0, 2)];
+        m_players.Add(new Player(0, HeroDefinition.All[Math.Clamp(character, 0, 2)]));
+        if (partner is { } second)
+            m_players.Add(new Player(1, HeroDefinition.All[Math.Clamp(second, 0, 2)]));
         CameraX = data.InitialCameraX;
         CameraY = m_data.CameraRange(CameraX, extendLower: false).Low;
-        Hero = Add(ActorKind.Hero, Character.Moves, Character.Palette, MaxHeroHealth, 4096 - CameraX + 60, 4240);
-        Hero.Facing = 1;
-        Hero.Z = FindFloor(Hero.X, Hero.Z, keepVisible: true);
-        Hero.Y = Ground(Hero.X, Hero.Z);
+        foreach (var player in m_players)
+        {
+            // Side by side in the opening shot, the second hero slightly behind and nearer the camera.
+            var hero = Add(ActorKind.Hero, player.Character.Moves, player.Character.Palette, MaxHeroHealth,
+                4096 - CameraX + 60 - 22 * player.Index, 4240 + 14 * player.Index);
+            hero.Player = player;
+            player.Hero = hero;
+            hero.Facing = 1;
+            hero.Z = FindFloor(hero.X, hero.Z, keepVisible: true);
+            hero.Y = Ground(hero.X, hero.Z);
+        }
         ViewCamera.Reset(CameraX, CameraY);
         if (playOpening && !startInCamp && AreaIndex == 0)
         {
@@ -217,16 +268,29 @@ internal sealed class Game
 
     /// <summary>Captures what the player carries into an area. Take it as the area starts.</summary>
     internal AreaCheckpoint CreateCheckpoint() =>
-        new(AreaIndex, Array.IndexOf(HeroDefinition.All, Character), Hero.Health, Lives, Potions);
+        new(AreaIndex, Array.IndexOf(HeroDefinition.All, Character), Hero.Health, Lives, Potions)
+        {
+            Partner = m_players.Count > 1 ? new PlayerCheckpoint(Array.IndexOf(HeroDefinition.All, m_players[1].Character),
+                m_players[1].Hero.Health, m_players[1].Lives, m_players[1].Potions) : null
+        };
 
     internal static Game StartFrom(AreaCheckpoint checkpoint, ArcadeData area, Random random = null)
     {
-        var game = new Game(area, checkpoint.Hero, random, playOpening: checkpoint.Health > 0);
+        var partner = checkpoint.Partner;
+        var game = new Game(area, checkpoint.Hero, random, playOpening: checkpoint.Health > 0 || partner?.Health > 0, partner: partner?.Hero);
         game.Hero.Health = checkpoint.Health;
         game.Lives = checkpoint.Lives;
         game.Potions = checkpoint.Potions;
-        if (game.Hero.Health == 0)
-            game.Die(game.Hero);
+        if (partner != null)
+        {
+            var second = game.m_players[1];
+            second.Hero.Health = partner.Health;
+            second.Lives = partner.Lives;
+            second.Potions = partner.Potions;
+        }
+        foreach (var player in game.m_players)
+            if (player.Hero.Health == 0)
+                game.Die(player.Hero);
         return game;
     }
 
@@ -235,8 +299,13 @@ internal sealed class Game
         if (!Complete || IsCamp || AreaIndex == ArcadeData.AreaCount - 1)
             return;
         CameraX = 4096 - 7 - m_data.Stops[^1];
-        var bedsidePotions = Potions <= 1 ? Potions : m_random.Next(1, Math.Min(3, Potions) + 1);
-        Potions -= bedsidePotions;
+        var bedsidePotions = 0;
+        foreach (var player in m_players)
+        {
+            var bedside = player.Potions <= 1 ? player.Potions : m_random.Next(1, Math.Min(3, player.Potions) + 1);
+            player.Potions -= bedside;
+            bedsidePotions += bedside;
+        }
         Camp = new CampRound(this, m_data, bedsidePotions);
         Complete = false;
         TickCount = 0;
@@ -244,7 +313,8 @@ internal sealed class Game
         m_openingFinishedTick = null;
         EndStateTicks = 0;
         // The camp has its own clock; a previous respawn must not hide the sleeping hero.
-        Hero.RespawnTick = -1;
+        foreach (var player in m_players)
+            player.Hero.RespawnTick = -1;
         m_hitFragments.Clear();
         m_landingDust.Clear();
         m_lightningTrail.Clear();
@@ -299,9 +369,12 @@ internal sealed class Game
 
     private (int Low, int High) CameraRange() => m_data.CameraRange(FramingCameraX, extendLower: !IsCamp);
 
-    public void Tick(GameInput input)
+    public void Tick(GameInput input) => TickPlayers([input]);
+
+    /// <summary>Advances one tick. <paramref name="inputs"/> is indexed by <see cref="Player.Index"/>; missing entries are idle.</summary>
+    public void TickPlayers(GameInput[] inputs)
     {
-        TickSimulation(input);
+        TickSimulation(inputs);
         if (AreaIndex == TurtleVillageSurf.Area && !IsCamp && Progress >= TurtleVillageSurf.StartProgress)
             m_surfStartTick ??= TickCount;
         if (!IsCamp && Progress >= m_data.ForestPaletteTrigger)
@@ -320,7 +393,7 @@ internal sealed class Game
         ViewCamera.Tick(this, m_data);
     }
 
-    private void TickSimulation(GameInput input)
+    private void TickSimulation(GameInput[] inputs)
     {
         if (Complete || GameOver)
         {
@@ -329,18 +402,21 @@ internal sealed class Game
             if (RescuingCaptives)
             {
                 CameraY = Math.Min(CameraRange().High, CameraY + 0.65);
-                var witness = Hero.Mount ?? Hero;
-                var dx = Math.Clamp(Progress + 64 - witness.X, -1, 1);
-                var dz = Math.Clamp(4112 - witness.Z, -1.25, 1.25);
-                var previous = (witness.X, witness.Z);
-                Move(witness, dx, dz);
-                witness.Y = Ground(witness.X, witness.Z);
-                var walking = previous != (witness.X, witness.Z);
-                witness.Facing = walking && dx < 0 ? -1 : 1;
-                witness.Animation.Play(walking ? witness.Moves.Walk : witness.Moves.Idle);
-                witness.Animation.Tick();
-                if (Hero.Mount != null)
-                    (Hero.X, Hero.Z, Hero.Y) = (witness.X, witness.Z, witness.Y);
+                foreach (var player in m_players)
+                {
+                    var witness = player.Body;
+                    var dx = Math.Clamp(Progress + 64 - 36 * player.Index - witness.X, -1, 1);
+                    var dz = Math.Clamp(4112 + 14 * player.Index - witness.Z, -1.25, 1.25);
+                    var previous = (witness.X, witness.Z);
+                    Move(witness, dx, dz);
+                    witness.Y = Ground(witness.X, witness.Z);
+                    var walking = previous != (witness.X, witness.Z);
+                    witness.Facing = walking && dx < 0 ? -1 : 1;
+                    witness.Animation.Play(walking ? witness.Moves.Walk : witness.Moves.Idle);
+                    witness.Animation.Tick();
+                    if (player.Hero.Mount != null)
+                        (player.Hero.X, player.Hero.Z, player.Hero.Y) = (witness.X, witness.Z, witness.Y);
+                }
             }
             return;
         }
@@ -348,7 +424,7 @@ internal sealed class Game
         m_hitFragments.RemoveAll(fragment => TickCount - fragment.Tick >= fragment.Lifetime);
         if (Opening != null)
         {
-            if (Opening.Tick(this, input.AdvanceDialogue))
+            if (Opening.Tick(this, inputs.Any(i => i.AdvanceDialogue)))
             {
                 Opening = null;
                 m_openingFinishedTick = TickCount;
@@ -380,20 +456,20 @@ internal sealed class Game
             }
             AddMagicSmoke();
             AddMagicGroundGlow();
-            Hero.Animation.Tick();
+            MagicHero.Animation.Tick();
             if (MagicTick == m_magicPeak)
             {
                 foreach (var thief in Actors.Where(a => a.Kind == ActorKind.Thief && !a.IsGone).ToArray())
                 {
                     var point = Project(thief.X, thief.Z, thief.Y);
                     if (point.X is >= 0 and < ArcadeData.Width && point.Y is >= 0 and <= ArcadeData.Height)
-                        Hit(Hero, thief, 0, false);
+                        Hit(MagicHero, thief, 0, false);
                 }
                 foreach (var enemy in Actors.Where(a => a.IsEnemy && a.State is not (FighterState.Emerging or FighterState.Entering) && a.Health > 0 && a.HeldBy == null && Project(a.X, a.Z, a.Y).X is >= -20 and <= 340).ToArray())
                 {
                     if (enemy.Health == 0)
                         continue; // A lethal hit on Death Adder can have dismissed the rest of this group.
-                    Hit(Hero, enemy, new[] { 0, 4, 8, 16, 24, 32, 40 }[MagicLevel], true);
+                    Hit(MagicHero, enemy, new[] { 0, 4, 8, 16, 24, 32, 40 }[MagicLevel], true);
                     // Grounded victims crumple after the spell; airborne victims still fall naturally.
                     if (enemy.Y + 1 >= Ground(enemy.X, enemy.Z))
                     {
@@ -413,15 +489,18 @@ internal sealed class Game
                 MagicTick = -1;
                 ActiveMagicEffects = [];
                 m_magicTargets.Clear();
-                Hero.SetState(FighterState.Idle, Hero.Moves.Idle);
+                MagicHero.SetState(FighterState.Idle, MagicHero.Moves.Idle);
             }
             return;
         }
-        if (Hero.Mount is { IsFree: true } mount && TryCastMagic(input))
+        foreach (var player in m_players)
         {
-            mount.Vx = 0;
-            mount.SetState(FighterState.Idle, mount.Moves.Idle);
-            return;
+            if (player.Hero.Mount is { IsFree: true } mount && TryCastMagic(player, InputFor(inputs, player)))
+            {
+                mount.Vx = 0;
+                mount.SetState(FighterState.Idle, mount.Moves.Idle);
+                return;
+            }
         }
         while (!IsCamp && m_spawnIndex < m_data.Spawns.Length && m_data.Spawns[m_spawnIndex].Trigger <= Progress)
             Spawn(m_data.Spawns[m_spawnIndex++]);
@@ -433,7 +512,8 @@ internal sealed class Game
                 enemy.SetState(FighterState.Idle, enemy.Moves.Idle);
         }
         if (!IsCamp)
-            UpdateMeleeAssignments(Hero.Mount ?? Hero);
+            foreach (var player in m_players)
+                UpdateMeleeAssignments(player);
         foreach (var actor in Actors.ToArray())
         {
             if (actor.IsGone || actor.Mount != null)
@@ -513,7 +593,7 @@ internal sealed class Game
                 UpdateFreeMount(actor);
                 continue;
             }
-            var command = actor == Hero || actor.Rider == Hero ? input : EnemyInput(actor);
+            var command = PlayerOf(actor) is { } controller ? InputFor(inputs, controller) : EnemyInput(actor);
             var previousX = actor.X;
             UpdateFighter(actor, command);
             if (TickCount % 10 == 0 && Math.Abs(actor.X - previousX) >= 2 &&
@@ -528,11 +608,15 @@ internal sealed class Game
                 actor.Rider.Z = actor.Z;
             }
         }
-        Actors.RemoveAll(a => a.IsGone && a != Hero);
-        var body = Hero.Mount ?? Hero;
-        body.X = Math.Clamp(body.X, Progress + 12, Progress + 305);
-        if (Hero.Mount != null)
-            Hero.X = body.X;
+        Actors.RemoveAll(a => a.IsGone && a.Player == null);
+        foreach (var player in m_players)
+        {
+            var playerBody = player.Body;
+            playerBody.X = Math.Clamp(playerBody.X, Progress + 12, Progress + 305);
+            if (player.Hero.Mount != null)
+                player.Hero.X = playerBody.X;
+        }
+        var body = CameraSubject;
         if (IsCamp)
         {
             Camp.AfterTick();
@@ -569,6 +653,8 @@ internal sealed class Game
         else
             m_clearTicks = 0;
     }
+
+    private static GameInput InputFor(GameInput[] inputs, Player player) => player.Index < inputs.Length ? inputs[player.Index] : default;
 
     private bool AdvanceSpawnParameter(Fighter actor)
     {
@@ -754,7 +840,7 @@ internal sealed class Game
             return;
 
         skeleton.SpawnParameter = spawn.Parameter;
-        skeleton.Facing = Hero.X < spawn.X ? -1 : 1;
+        skeleton.Facing = NearestTarget(skeleton).X < spawn.X ? -1 : 1;
         var animation = AreaIndex == 4 ? SkeletonEmergence.CastleAnimation : SkeletonEmergence.Animation;
         skeleton.SetState(FighterState.Emerging, animation);
         skeleton.Animation.Seek(1); // The script starts with a standing setup pose before the buried skull.
@@ -903,7 +989,7 @@ internal sealed class Game
         {
             if (!charge.Animation.Tick())
                 return;
-            var target = Hero.Mount ?? Hero;
+            var target = NearestTarget(charge);
             var distance = target.X - charge.X;
             var facing = distance == 0 ? charge.Facing : Math.Sign(distance);
             var launchOffset = Math.Clamp(Math.Abs(distance) - 12, 8, 56);
@@ -927,7 +1013,7 @@ internal sealed class Game
         {
             EmitSound(ArcadeSound.RockRise, bolt);
             m_lightningTrail.Add(new LightningMark(bolt.X, bolt.Z, bolt.Y, bolt.Facing, TickCount));
-            var target = Hero.Mount ?? Hero;
+            var target = NearestTarget(bolt);
             var hopsToTarget = Math.Max(1, Math.Ceiling(Math.Abs(target.X - bolt.X) / 16));
             bolt.X += bolt.Facing * 16;
             bolt.Z += Math.Clamp((target.Z - bolt.Z) / hopsToTarget, -12, 12);
@@ -955,7 +1041,7 @@ internal sealed class Game
 
     private GameInput EnemyInput(Fighter actor)
     {
-        var target = Hero.Mount ?? Hero;
+        var target = NearestTarget(actor);
         if (CanRide(actor) && actor.MountCooldown == 0 && actor.IsFree)
         {
             var beast = Actors.Where(a => a.IsMount && a.Rider == null && a.IsFree &&
@@ -987,12 +1073,14 @@ internal sealed class Game
         _ => 40
     };
 
-    private bool CanAssignMeleeAgainst(Fighter target) => Hero.Health > 0 &&
+    private bool CanAssignMeleeAgainst(Fighter target) => PlayerOf(target)?.IsAlive == true &&
         target.State is not (FighterState.Flying or FighterState.Down or FighterState.GettingUp or
             FighterState.Falling or FighterState.Dying or FighterState.Respawning);
 
-    private void UpdateMeleeAssignments(Fighter target)
+    private void UpdateMeleeAssignments(Player player)
     {
+        var target = player.Body;
+        var slot = player.Index;
         Fighter first = null, second = null;
         var firstDistance = double.PositiveInfinity;
         var secondDistance = double.PositiveInfinity;
@@ -1005,6 +1093,9 @@ internal sealed class Game
                     actor.State is not (FighterState.Idle or FighterState.Walking or FighterState.Attacking or
                         FighterState.Dashing or FighterState.Crouching or FighterState.Jumping or
                         FighterState.RunningToPosition or FighterState.Chuckling))
+                    continue;
+                // With two players each enemy is only assigned to the one it is chasing.
+                if (m_players.Count > 1 && NearestTarget(actor) != target)
                     continue;
                 var dx = actor.X - target.X;
                 var dz = actor.Z - target.Z;
@@ -1024,9 +1115,9 @@ internal sealed class Game
         if (second != null && Math.Abs(second.Z - target.Z) < Math.Abs(first.Z - target.Z))
             (first, second) = (second, first);
         var (left, right) = first != null && first.X >= target.X ? (second, first) : (first, second);
-        if (left != null && right != null && left == m_meleeRight && right == m_meleeLeft)
+        if (left != null && right != null && left == m_meleeRight[slot] && right == m_meleeLeft[slot])
             return;
-        (m_meleeLeft, m_meleeRight) = (left, right);
+        (m_meleeLeft[slot], m_meleeRight[slot]) = (left, right);
     }
 
     private GameInput AssignedMeleeInput(Fighter actor, Fighter target, double dx, double dz)
@@ -1037,7 +1128,7 @@ internal sealed class Game
         var canEngage = CanAssignMeleeAgainst(target);
         // A pursuing enemy can follow the player into a mapped drop. Limit the probe to
         // the space between them so a player still on this bank doesn't lure it past them.
-        if (actor.IsEnemy && actor.Kind != ActorKind.DeathAdder && Hero.Health > 0 &&
+        if (actor.IsEnemy && actor.Kind != ActorKind.DeathAdder && PlayerOf(target)?.IsAlive == true &&
             (canEngage || target.State == FighterState.Falling) &&
             Ground(actor.X + Math.Clamp(dx, -16, 16), actor.Z + Math.Clamp(dz, -16, 16)) >= 5248)
         {
@@ -1050,7 +1141,8 @@ internal sealed class Game
         if (!canEngage)
             return default;
 
-        var side = actor == m_meleeLeft ? -1 : actor == m_meleeRight ? 1 : 0;
+        var slot = PlayerOf(target)?.Index ?? 0;
+        var side = actor == m_meleeLeft[slot] ? -1 : actor == m_meleeRight[slot] ? 1 : 0;
         var slotDistance = MeleeSlotDistance(actor.Kind);
         var sameSide = dx * side < 0;
         if (side != 0 && actor.Kind is ActorKind.BadBrother or ActorKind.DeathAdder &&
@@ -1108,7 +1200,7 @@ internal sealed class Game
 
     private bool TryStartHeavyRun(Fighter actor, Fighter target, int side, int distance, double dx, double dz)
     {
-        if (Hero.Health <= 0 || Math.Abs(target.Y - actor.Y) > 8 || dx == 0)
+        if (PlayerOf(target)?.IsAlive != true || Math.Abs(target.Y - actor.Y) > 8 || dx == 0)
             return false;
 
         var direction = Math.Sign(dx);
@@ -1148,7 +1240,7 @@ internal sealed class Game
     private bool TryStartBrotherChuckle(Fighter actor, Fighter target, double dx, double dz)
     {
         if (actor.NextChuckleAge < 0 || actor.Age < actor.NextChuckleAge || !actor.IsFree ||
-            actor.FlankSide != 0 || Hero.Health <= 0 || InHammerRange(actor, target) || Math.Abs(target.Y - actor.Y) > 12 ||
+            actor.FlankSide != 0 || PlayerOf(target)?.IsAlive != true || InHammerRange(actor, target) || Math.Abs(target.Y - actor.Y) > 12 ||
             Project(actor.X, actor.Z, actor.Y) is not { X: >= 20 and <= 300, Y: >= 64 and <= 220 })
             return false;
 
@@ -1262,21 +1354,22 @@ internal sealed class Game
 
     private void UpdateFighter(Fighter actor, GameInput input)
     {
-        if (actor.Rider == Hero && actor.IsFree && input.Dismount)
+        if (actor.Rider?.Player != null && actor.IsFree && input.Dismount)
         {
+            var rider = actor.Rider;
             actor.Rider = null;
             actor.Moves = actor.FreeMoves;
             actor.SetState(FighterState.Idle, actor.Moves.Idle);
-            Hero.Mount = null;
-            Hero.MountCooldown = 60;
-            Hero.Y = actor.Y - 20;
-            Hero.Vx = 0;
-            Hero.Vy = -4;
-            Hero.SetState(FighterState.Jumping, Hero.Moves.Jump);
-            Hero.Animation.Seek(2);
+            rider.Mount = null;
+            rider.MountCooldown = 60;
+            rider.Y = actor.Y - 20;
+            rider.Vx = 0;
+            rider.Vy = -4;
+            rider.SetState(FighterState.Jumping, rider.Moves.Jump);
+            rider.Animation.Seek(2);
             return;
         }
-        if (actor.Rider == Hero && actor.IsFree && input.Jump)
+        if (actor.Rider?.Player != null && actor.IsFree && input.Jump)
         {
             if (input.X != 0)
                 actor.Facing = Math.Sign(input.X);
@@ -1316,7 +1409,7 @@ internal sealed class Game
                 return;
             case FighterState.Chuckling:
                 actor.Animation.Tick();
-                if (actor.StateTicks >= BrotherChuckleTicks || InHammerRange(actor, Hero.Mount ?? Hero))
+                if (actor.StateTicks >= BrotherChuckleTicks || InHammerRange(actor, NearestTarget(actor)))
                     actor.SetState(FighterState.Idle, actor.Moves.Idle);
                 return;
             case FighterState.Entering when actor.Moves == Moves.StrongHeninger || actor.Moves == Moves.StrongLongmoan:
@@ -1392,7 +1485,7 @@ internal sealed class Game
                 actor.Vy += 0.25;
                 if (FellIntoPit(actor))
                     return;
-                var thrownByKnight = actor == Hero && actor.Animation.Address == Character.ThrownByKnight;
+                var thrownByKnight = actor.Player != null && actor.Animation.Address == actor.Player.Character.ThrownByKnight;
                 if (thrownByKnight)
                     actor.Animation.Tick();
                 else if (actor.StateTicks % 8 == 0)
@@ -1431,12 +1524,12 @@ internal sealed class Game
                     actor.Animation.Tick();
                 if (actor.StateTicks >= 24)
                 {
-                    actor.Invulnerable = actor == Hero ? 70 : 20;
+                    actor.Invulnerable = actor.Player != null ? 70 : 20;
                     if (actor.Kind == ActorKind.Knight)
                         actor.Combo = Array.IndexOf(actor.Moves.Attacks, Moves.KnightOverheadSwing);
-                    if (actor.Kind == ActorKind.DeathAdder && Hero.Health > 0)
+                    if (actor.Kind == ActorKind.DeathAdder && m_players.Any(p => p.IsAlive))
                     {
-                        actor.Facing = Hero.X < actor.X ? -1 : 1;
+                        actor.Facing = NearestTarget(actor).X < actor.X ? -1 : 1;
                         actor.FlameStarted = false;
                         actor.SetState(FighterState.Attacking, Moves.DeathAdderCast, true);
                     }
@@ -1462,17 +1555,20 @@ internal sealed class Game
             case FighterState.Respawning:
                 if (actor.StateTicks > 90)
                 {
-                    if (Lives == 0)
+                    var player = actor.Player;
+                    if (player.Lives == 0)
                     {
-                        GameOver = true;
+                        // The other player carries on; the game ends when nobody is left.
+                        player.Out = true;
+                        GameOver = m_players.All(p => p.Out);
                         return;
                     }
-                    Lives--;
+                    player.Lives--;
                     actor.Health = MaxHeroHealth;
                     actor.Vx = actor.Vy = 0;
                     actor.Facing = 1;
-                    actor.X = Progress + 70;
-                    actor.Z = FindFloor(actor.X, 4240, keepVisible: true);
+                    actor.X = Progress + 70 + 24 * player.Index;
+                    actor.Z = FindFloor(actor.X, 4240 + 14 * player.Index, keepVisible: true);
                     actor.Y = Ground(actor.X, actor.Z);
                     actor.Invulnerable = 120;
                     actor.RespawnTick = TickCount;
@@ -1480,7 +1576,7 @@ internal sealed class Game
                 }
                 return;
             case FighterState.Attacking:
-                if (actor == Hero && actor.Animation.Address == Character.Back && actor.Animation.Index == 1 && actor.Animation.StepTicks == 0)
+                if (actor.Player != null && actor.Animation.Address == actor.Player.Character.Back && actor.Animation.Index == 1 && actor.Animation.StepTicks == 0)
                     EmitSound(ArcadeSound.BackAttack, actor);
                 if (actor.Kind == ActorKind.DeathAdder && actor.Animation.Address == Moves.DeathAdderCast)
                 {
@@ -1497,7 +1593,7 @@ internal sealed class Game
                     if (actor.Animation.Index >= 3 && !actor.FlameStarted)
                     {
                         actor.FlameStarted = true;
-                        actor.Facing = Hero.X < actor.X ? -1 : 1;
+                        actor.Facing = NearestTarget(actor).X < actor.X ? -1 : 1;
                         var charge = Add(ActorKind.LightningCharge, Moves.Lightning, LightningPalette, 1, actor.X, actor.Z + 1);
                         charge.Owner = actor;
                         charge.Facing = actor.Facing;
@@ -1545,11 +1641,11 @@ internal sealed class Game
                     actor.Combo = actor.Connected && actor.Kind is not (ActorKind.BadBrother or ActorKind.Knight)
                         ? (actor.Combo + 1) % actor.Moves.Attacks.Length : 0;
                     actor.SetState(FighterState.Idle, actor.Moves.Idle);
-                    actor.Cooldown = actor == Hero || actor.Rider == Hero || actor.Combo != 0 ? 0 : 45;
+                    actor.Cooldown = actor.Player != null || actor.Rider?.Player != null || actor.Combo != 0 ? 0 : 45;
                 }
                 return;
             case FighterState.Dashing:
-                var playerBarge = actor == Hero || actor.Rider == Hero;
+                var playerBarge = actor.Player != null || actor.Rider?.Player != null;
                 var travelTicks = playerBarge ? HeroBargeTravelTicks : 17;
                 var advancing = actor.StateTicks <= travelTicks;
                 var ridingOnGround = actor.IsMount && actor.Y == Ground(actor.X, actor.Z);
@@ -1628,7 +1724,7 @@ internal sealed class Game
             case FighterState.Jumping:
                 // A running start raises the hero's jump arc, while air steering
                 // stays at one pixel per tick, as in the arcade.
-                var dx = actor != Hero && Math.Abs(actor.Vx) > 2 ? actor.Vx : input.X;
+                var dx = actor.Player == null && Math.Abs(actor.Vx) > 2 ? actor.Vx : input.X;
                 if (actor.IsMount && Math.Abs(actor.Vx) <= 2)
                     dx = input.X == 0 ? actor.Vx : input.X * 1.5;
                 Move(actor, dx, input.Z * 0.5);
@@ -1636,7 +1732,7 @@ internal sealed class Game
                 actor.Vy += 0.25;
                 if (FellIntoPit(actor))
                     return;
-                var plunging = actor == Hero && actor.Animation.Address == Character.Plunge;
+                var plunging = actor.Player != null && actor.Animation.Address == actor.Player.Character.Plunge;
                 if (!plunging && input.Attack && actor.Moves.JumpAttack != 0 && actor.Animation.Address != actor.Moves.JumpAttack)
                 {
                     actor.Animation.Play(actor.Moves.JumpAttack, true, true);
@@ -1648,8 +1744,8 @@ internal sealed class Game
                 {
                     ResolveAttack(actor);
                     // A running air slash can continue into the held plunge pose.
-                    if (actor.Animation.Tick() && actor == Hero && Math.Abs(actor.Vx) > 2 && input.Attack)
-                        actor.Animation.Play(Character.Plunge);
+                    if (actor.Animation.Tick() && actor.Player != null && Math.Abs(actor.Vx) > 2 && input.Attack)
+                        actor.Animation.Play(actor.Player.Character.Plunge);
                 }
                 var landingY = Ground(actor.X, actor.Z);
                 if (actor.IsMount)
@@ -1664,13 +1760,13 @@ internal sealed class Game
                 }
                 return;
         }
-        if (actor == Hero && TryCastMagic(input))
+        if (actor.Player != null && TryCastMagic(actor.Player, input))
             return;
-        if (actor == Hero && input.Attack && input.Jump)
+        if (actor.Player != null && input.Attack && input.Jump)
         {
             actor.Facing = -actor.Facing;
             actor.Connected = false;
-            actor.SetState(FighterState.Attacking, Character.Back, true);
+            actor.SetState(FighterState.Attacking, actor.Player.Character.Back, true);
             return;
         }
         if (input.X != 0)
@@ -1678,7 +1774,7 @@ internal sealed class Game
         if (input.Attack && actor.Moves.Attacks.Length > 0)
         {
             if (actor.IsMount && actor.Rider != null && input.Run &&
-                (actor.Rider == Hero ? input.X != 0 && input.Z == 0 : Math.Abs(actor.Vx) >= 3))
+                (actor.Rider?.Player != null ? input.X != 0 && input.Z == 0 : Math.Abs(actor.Vx) >= 3))
             {
                 actor.Vy = 0;
                 actor.Connected = false;
@@ -1700,25 +1796,27 @@ internal sealed class Game
                     actor.SetState(FighterState.Dashing, actor.Moves.Dash);
                 return;
             }
-            if (actor == Hero && input.Run && input.X != 0 && input.Z == 0)
+            if (actor.Player != null && input.Run && input.X != 0 && input.Z == 0)
             {
                 actor.Vy = -2.6;
-                actor.SetState(FighterState.Dashing, Character.Dash);
+                actor.SetState(FighterState.Dashing, actor.Player.Character.Dash);
                 return;
             }
-            if (actor == Hero && TryGrab(actor))
+            if (actor.Player != null && TryGrab(actor))
                 return;
-            if (actor == Hero)
+            if (actor.Player != null)
                 EmitSound(ArcadeSound.Swing, actor);
             else if (actor.IsEnemy)
                 EmitSound(ArcadeSound.AttackGrunt, actor);
             actor.Connected = false;
             actor.FlameStarted = false;
-            var distance = Math.Abs((Hero.Mount ?? Hero).X - actor.X);
+            var prey = NearestTarget(actor);
+            var preyHero = PlayerOf(prey).Hero;
+            var distance = Math.Abs(prey.X - actor.X);
             if (actor.Kind == ActorKind.Knight && actor.Combo == 0 && distance <= 32 &&
-                Hero.Vulnerable && Hero.Victim == null && (Hero.IsFree || Hero.State is FighterState.Hurt or FighterState.Attacking))
+                preyHero.Vulnerable && preyHero.Victim == null && (preyHero.IsFree || preyHero.State is FighterState.Hurt or FighterState.Attacking))
             {
-                StartKnightThrow(actor);
+                StartKnightThrow(actor, preyHero);
                 return;
             }
             if (actor.Kind == ActorKind.Skeleton && actor.Combo == 0 && distance is >= 12 and <= 30)
@@ -1741,23 +1839,23 @@ internal sealed class Game
         }
         if (input.Jump && actor.Moves.Jump != 0)
         {
-            if (actor == Hero)
+            if (actor.Player != null)
                 EmitSound(ArcadeSound.Jump, actor);
-            if (actor == Hero && input.Run && input.X != 0)
+            if (actor.Player != null && input.Run && input.X != 0)
                 actor.Vx = Math.Sign(input.X) * 3;
             actor.SetState(FighterState.Crouching, actor.Moves.Jump);
             return;
         }
-        var speed = actor == Hero || actor.Rider != null ? 1.5 : actor.Kind switch
+        var speed = actor.Player != null || actor.Rider != null ? 1.5 : actor.Kind switch
         {
             ActorKind.BadBrother => 0.5,
             ActorKind.Knight or ActorKind.DeathAdder => 1,
             _ => actor.Moves.WalkSpeed
         };
-        var run = (actor == Hero || actor.IsEnemy || actor.Rider != null) && input.Run && input.X != 0 && ((actor != Hero && actor.Rider == null) || input.Z == 0);
+        var run = (actor.Player != null || actor.IsEnemy || actor.Rider != null) && input.Run && input.X != 0 && ((actor.Player == null && actor.Rider == null) || input.Z == 0);
         if (run)
         {
-            actor.Vx = Math.Sign(input.X) * Math.Min(actor == Hero || actor.Rider != null ? 4 : actor.Moves.RunSpeed, Math.Abs(actor.Vx) + 0.5);
+            actor.Vx = Math.Sign(input.X) * Math.Min(actor.Player != null || actor.Rider != null ? 4 : actor.Moves.RunSpeed, Math.Abs(actor.Vx) + 0.5);
             speed = Math.Abs(actor.Vx);
         }
         else
@@ -1767,7 +1865,7 @@ internal sealed class Game
         {
             if (actor.Rider != null)
                 speed = 272.0 / 256;
-            else if (actor.IsEnemy || actor == Hero)
+            else if (actor.IsEnemy || actor.Player != null)
                 speed *= 90.0 / 128;
         }
         Move(actor, input.X * speed, input.Z * speed, input.FollowOverPit);
@@ -1806,32 +1904,33 @@ internal sealed class Game
         actor.State is not (FighterState.Emerging or FighterState.Entering) && actor.Health > 0 &&
         actor.HeldBy == null && ProjectView(actor.X, actor.Z, actor.Y) is { X: >= -20 and <= 340, Y: >= 0 and <= 224 };
 
-    private bool TryCastMagic(GameInput input)
+    private bool TryCastMagic(Player player, GameInput input)
     {
-        if (IsCamp || !input.Magic || Potions == 0 || Hero.Health <= 0)
+        if (IsCamp || !input.Magic || player.Potions == 0 || !player.IsAlive)
             return false;
 
+        m_caster = player;
         m_potionPickups.Clear();
         m_magicTargets.Clear();
         m_magicTargets.AddRange(Actors.Where(CanHitWithMagic));
-        MagicLevel = Character.GetMagicLevel(Potions);
+        MagicLevel = player.Character.GetMagicLevel(player.Potions);
         // The export indexes recordings by the potion count fed to the arcade.
-        var recordings = MagicEffects;
-        ActiveMagicEffects = recordings[Math.Min(Potions, recordings.Length) - 1];
+        var recordings = m_data.Magic[player.Character.MagicKey];
+        ActiveMagicEffects = recordings[Math.Min(player.Potions, recordings.Length) - 1];
         // Wait until the last casting potion has disappeared, including any recorded flicker gaps.
         MagicShakeStart = Array.FindLastIndex(ActiveMagicEffects, frame => frame.Any(sprite => sprite[0] == 517)) + 1;
-        var potionCount = Potions;
-        Potions = 0;
+        var potionCount = player.Potions;
+        player.Potions = 0;
         MagicTick = 0;
         m_magicPeak = Math.Max(30, Enumerable.Range(0, ActiveMagicEffects.Length)
             .OrderByDescending(i => ActiveMagicEffects[i].Length).FirstOrDefault());
         // The larger potion fan must not apply damage before the reconstructed spell appears.
-        if (Character.MagicKey == "tyris" && potionCount >= 7)
+        if (player.Character.MagicKey == "tyris" && potionCount >= 7)
             m_magicPeak = potionCount == 9 ? 106 : potionCount == 8 ? 54 : 48;
-        m_spellSounds = SpellSounds.For(Character.MagicKey, potionCount);
+        m_spellSounds = SpellSounds.For(player.Character.MagicKey, potionCount);
         m_nextSpellSound = 0;
-        EmitSound(ArcadeSound.AttackGrunt, Hero);
-        Hero.SetState(FighterState.Magic, Character.Magic);
+        EmitSound(ArcadeSound.AttackGrunt, MagicHero);
+        MagicHero.SetState(FighterState.Magic, player.Character.Magic);
         return true;
     }
 
@@ -1839,12 +1938,12 @@ internal sealed class Game
     {
         if (MagicTick >= ActiveMagicEffects.Length)
             return;
-        var hero = ProjectView(Hero.X, Hero.Z, Ground(Hero.X, Hero.Z));
+        var hero = ProjectView(MagicHero.X, MagicHero.Z, Ground(MagicHero.X, MagicHero.Z));
         // The core keeps the same patch of ground hot while the last flames are still overhead.
-        if (Character.MagicKey == "tyris" && MagicLevel == 5 && MagicTick >= 48)
+        if (MagicCharacter.MagicKey == "tyris" && MagicLevel == 5 && MagicTick >= 48)
         {
-            var center = Hero.X + TyrisMagic.MeteorCenterX - hero.X;
-            var depth = Hero.Z + (TyrisMagic.MeteorFloorY - hero.Y) / 0.75;
+            var center = MagicHero.X + TyrisMagic.MeteorCenterX - hero.X;
+            var depth = MagicHero.Z + (TyrisMagic.MeteorFloorY - hero.Y) / 0.75;
             for (var offset = -48; offset <= 48; offset += 48)
                 RefreshGroundHeat(center + offset, depth, 1, "tyris");
         }
@@ -1852,14 +1951,14 @@ internal sealed class Game
         {
             // Physical props and the airborne sections of the dwarf's cages do not light the floor.
             if (effect[1] is 0x4a or 0x51 or 0x47 || effect[0] == 518 ||
-                Character.MagicKey == "gilius" && LightningCage.IsSprite(effect))
+                MagicCharacter.MagicKey == "gilius" && LightningCage.IsSprite(effect))
                 continue;
             var frame = m_data.Frames[effect[0]];
             var screenSpace = effect.Length > 6 && effect[6] == 1;
             var point = screenSpace
                 ? (X: effect[3], Y: effect[5])
-                : ProjectView(Hero.X + effect[3], Hero.Z + effect[4], Hero.Y + effect[5]);
-            var x = Hero.X + point.X + (frame.Ox + frame.Width * 0.5) * (effect[2] == 1 ? -1 : 1) - hero.X;
+                : ProjectView(MagicHero.X + effect[3], MagicHero.Z + effect[4], MagicHero.Y + effect[5]);
+            var x = MagicHero.X + point.X + (frame.Ox + frame.Width * 0.5) * (effect[2] == 1 ? -1 : 1) - hero.X;
             double z;
             if (screenSpace)
             {
@@ -1867,19 +1966,19 @@ internal sealed class Game
                 var floorY = effect[1] == 0x52 ? 176 : point.Y + frame.Oy + frame.Height;
                 if (floorY is < 160 or > 210)
                     continue;
-                z = Hero.Z + (floorY - hero.Y) / 0.75;
+                z = MagicHero.Z + (floorY - hero.Y) / 0.75;
             }
             else
             {
-                z = Hero.Z + effect[4];
-                var bottom = Hero.Y + effect[5] + frame.Oy + frame.Height;
+                z = MagicHero.Z + effect[4];
+                var bottom = MagicHero.Y + effect[5] + frame.Oy + frame.Height;
                 if (Math.Abs(bottom - Ground(x, z)) > 20)
                     continue;
             }
             var first = 0;
             while (first < MagicTick && !ActiveMagicEffects[first].Any(s => s[1] == effect[1]))
                 first++;
-            RefreshGroundHeat(x, z, Math.Clamp((MagicTick - first + 1) / 12.0, 0, 1), Character.MagicKey);
+            RefreshGroundHeat(x, z, Math.Clamp((MagicTick - first + 1) / 12.0, 0, 1), MagicCharacter.MagicKey);
         }
 
         var cageTick = LightningCage.SampleTick(this);
@@ -1887,7 +1986,7 @@ internal sealed class Game
         {
             // The renderer attaches a separate cage to every victim, not just the recorded caster.
             foreach (var target in LightningCage.Targets(this))
-                RefreshGroundHeat(target.X, target.Z, Math.Clamp((cageTick - 65) / 12.0, 0, 1), Character.MagicKey);
+                RefreshGroundHeat(target.X, target.Z, Math.Clamp((cageTick - 65) / 12.0, 0, 1), MagicCharacter.MagicKey);
         }
 
     }
@@ -1932,12 +2031,12 @@ internal sealed class Game
 
     private void AddMagicSmoke()
     {
-        if (Character.MagicKey != "tyris" || MagicTick >= ActiveMagicEffects.Length || MagicTick % 3 != 0)
+        if (MagicCharacter.MagicKey != "tyris" || MagicTick >= ActiveMagicEffects.Length || MagicTick % 3 != 0)
             return;
         var flames = ActiveMagicEffects[MagicTick].Where(s => s[1] is 0x26 or 0x52 or 0x35 or 0x24).ToArray();
         if (flames.Length == 0)
             return;
-        var hero = ProjectView(Hero.X, Hero.Z, Hero.Y);
+        var hero = ProjectView(MagicHero.X, MagicHero.Z, MagicHero.Y);
         // Keep cosmetic randomness independent of combat and sample the actual flame silhouette.
         var random = new Random(unchecked(TickCount * 397 ^ MagicTick));
         var dragonFlames = flames.Where(s => s[1] == 0x52).ToArray();
@@ -1955,7 +2054,7 @@ internal sealed class Game
             var frame = m_data.Frames[effect[0]];
             var point = effect.Length > 6 && effect[6] == 1
                 ? (X: effect[3], Y: effect[5])
-                : ProjectView(Hero.X + effect[3], Hero.Z + effect[4], Hero.Y + effect[5]);
+                : ProjectView(MagicHero.X + effect[3], MagicHero.Z + effect[4], MagicHero.Y + effect[5]);
             for (var attempt = 0; attempt < 16; attempt++)
             {
                 var pixelX = random.Next(frame.Width);
@@ -1972,8 +2071,8 @@ internal sealed class Game
                     // Snapshot the emission position: existing puffs never follow the moving spell.
                     var scale = 1.3 + random.NextDouble() * 0.7;
                     var soot = random.NextDouble() < 0.5 ? 0.45 : 0.95;
-                    m_dragonSmoke.Add(new SmokePuff(Hero.X + x - hero.X, Hero.Z,
-                        Hero.Y + y - hero.Y, TickCount, scale, soot, 0.8, 240));
+                    m_dragonSmoke.Add(new SmokePuff(MagicHero.X + x - hero.X, MagicHero.Z,
+                        MagicHero.Y + y - hero.Y, TickCount, scale, soot, 0.8, 240));
                 }
                 break;
             }
@@ -2009,7 +2108,7 @@ internal sealed class Game
         if (beast == null)
             return;
         // Enemies take a second to climb aboard; the hero can interrupt or claim the beast.
-        if (actor != Hero && ++actor.MountWaitTicks < 60)
+        if (actor.Player == null && ++actor.MountWaitTicks < 60)
             return;
         actor.PendingMount = null;
         actor.MountWaitTicks = 0;
@@ -2026,7 +2125,7 @@ internal sealed class Game
         beast.Cooldown = actor.Cooldown;
         beast.Moves = (actor.Kind, beast.Kind) switch
         {
-            (ActorKind.Hero, _) => Character.RidingMoves(beast.Kind),
+            (ActorKind.Hero, _) => actor.Player.Character.RidingMoves(beast.Kind),
             (ActorKind.Amazon, ActorKind.RedDragon) => Moves.AmazonRedDragon,
             (ActorKind.Longmoan, ActorKind.RedDragon) => Moves.LongmoanRedDragon,
             (_, ActorKind.RedDragon) => Moves.HeningerRedDragon,
@@ -2040,36 +2139,37 @@ internal sealed class Game
         beast.SetState(FighterState.Idle, beast.Moves.Idle);
     }
 
-    private void StartKnightThrow(Fighter knight)
+    private void StartKnightThrow(Fighter knight, Fighter hero)
     {
-        knight.Victim = Hero;
+        knight.Victim = hero;
         knight.SetState(FighterState.Throwing, Moves.KnightThrow, true);
-        Hero.HeldBy = knight;
-        Hero.Facing = -knight.Facing;
-        Hero.X = knight.X;
-        Hero.Z = knight.Z + 2;
-        Hero.Y = knight.Y;
-        Hero.SetState(FighterState.Held, Character.ThrownByKnight);
+        hero.HeldBy = knight;
+        hero.Facing = -knight.Facing;
+        hero.X = knight.X;
+        hero.Z = knight.Z + 2;
+        hero.Y = knight.Y;
+        hero.SetState(FighterState.Held, hero.Player.Character.ThrownByKnight);
     }
 
     private void UpdateKnightThrow(Fighter knight)
     {
         var finished = knight.Animation.Tick();
+        var victimHero = knight.Victim;
         if (knight.Victim != null)
         {
-            Hero.Animation.Tick();
+            victimHero.Animation.Tick();
             // Release at the top of the lift. Damage is applied on landing.
-            if (Hero.Animation.Index == 3)
+            if (victimHero.Animation.Index == 3)
             {
                 knight.Victim = null;
-                Hero.HeldBy = null;
-                Hero.Hits = 0;
-                Hero.X += knight.Facing * 24;
-                Hero.Y -= 104;
-                Hero.Vx = knight.Facing * 0.5;
-                Hero.Vy = -4.25;
-                Hero.SetState(FighterState.Flying);
-                Hero.Animation.Seek(4);
+                victimHero.HeldBy = null;
+                victimHero.Hits = 0;
+                victimHero.X += knight.Facing * 24;
+                victimHero.Y -= 104;
+                victimHero.Vx = knight.Facing * 0.5;
+                victimHero.Vy = -4.25;
+                victimHero.SetState(FighterState.Flying);
+                victimHero.Animation.Seek(4);
             }
         }
         if (finished)
@@ -2094,7 +2194,7 @@ internal sealed class Game
         victim.X = actor.X + actor.Facing * 18;
         victim.Z = actor.Z;
         victim.SetState(FighterState.Held, victim.Moves.Hurt);
-        actor.SetState(FighterState.Grabbing, Character.Knee, true);
+        actor.SetState(FighterState.Grabbing, actor.Player.Character.Knee, true);
         return true;
     }
 
@@ -2119,13 +2219,13 @@ internal sealed class Game
             return;
         if (actor.Knees >= 2 || victim.Health == 0)
         {
-            actor.SetState(FighterState.Throwing, Character.Throw, true);
+            actor.SetState(FighterState.Throwing, actor.Player.Character.Throw, true);
             actor.Animation.Seek(1);
             victim.Animation.Play(victim.Moves.Fly, true);
             PositionCarriedVictim(actor);
         }
         else
-            actor.SetState(FighterState.Grabbing, Character.Knee, true);
+            actor.SetState(FighterState.Grabbing, actor.Player.Character.Knee, true);
     }
 
     private void PositionCarriedVictim(Fighter actor)
@@ -2154,7 +2254,7 @@ internal sealed class Game
             victim.X = actor.X + actor.Facing * 12;
             victim.Y = actor.Y - 48;
             victim.Facing = -actor.Facing;
-            Damage(victim, m_data.Attacks[Character.Throw][1]);
+            Damage(victim, m_data.Attacks[actor.Player.Character.Throw][1]);
             victim.Vx = actor.Facing * 3;
             victim.Vy = -2;
             victim.Hits = 0;
@@ -2184,7 +2284,7 @@ internal sealed class Game
     {
         if (Ground(actor.X, actor.Z) < 5248 || Project(actor.X, actor.Z, actor.Y).Y <= ArcadeData.Height + 40)
             return false;
-        if (actor == Hero || actor.Rider == Hero)
+        if (actor.Player != null || actor.Rider?.Player != null)
             EmitSound(ArcadeSound.PitScream, actor);
         Damage(actor, actor.Health);
         if (actor.Rider is { } rider)
@@ -2203,8 +2303,8 @@ internal sealed class Game
     private void Move(Fighter actor, double dx, double dz, bool followOverPit = false)
     {
         var airborne = actor.State is FighterState.Jumping or FighterState.Falling ||
-            (actor == Hero || actor.Rider == Hero) && actor.State == FighterState.Dashing;
-        var canEnterPit = airborne || !IsCamp && actor.IsFree && (actor == Hero || actor.Rider == Hero || followOverPit);
+            (actor.Player != null || actor.Rider?.Player != null) && actor.State == FighterState.Dashing;
+        var canEnterPit = airborne || !IsCamp && actor.IsFree && (actor.Player != null || actor.Rider?.Player != null || followOverPit);
         var next = Ground(actor.X + dx + Math.Sign(dx) * 8, actor.Z);
         if (next >= actor.Y - 12 && (next < 5248 || canEnterPit))
             actor.X += dx;
@@ -2215,7 +2315,7 @@ internal sealed class Game
 
     private bool CanMoveDown(Fighter actor, double z, double ground)
     {
-        if (actor != Hero && actor.Rider != Hero)
+        if (actor.Player == null && actor.Rider?.Player == null)
             return true;
         var lowestCamera = IsCamp ? CameraY : CameraRange().Low;
         if (Project(actor.X, z, ground).Y + lowestCamera - CameraY <= BottomFeetLimit)
@@ -2245,20 +2345,20 @@ internal sealed class Game
         if (attack == null || !mountedCharge && actor.Animation.Index != attack[2])
             return;
         var step = actor.Animation.Current;
-        var friendly = actor == Hero || actor.Rider == Hero || actor.Kind == ActorKind.Fireball && actor.Owner == Hero;
+        var friendly = actor.Player != null || actor.Rider?.Player != null || actor.Kind == ActorKind.Fireball && actor.Owner?.Player != null;
         foreach (var target in Actors.ToArray())
         {
             // A chicken's tail swipe can catch a thief slightly across the lane.
-            var depthReach = actor.Kind == ActorKind.Chicken && actor.Rider == Hero && target.Kind == ActorKind.Thief ? 14 : 7;
+            var depthReach = actor.Kind == ActorKind.Chicken && actor.Rider?.Player != null && target.Kind == ActorKind.Thief ? 14 : 7;
             if (target == actor || !target.Vulnerable || actor.Struck.Contains(target.Id) || Math.Abs(target.Z - actor.Z) >= depthReach)
                 continue;
             var hostile = target.IsEnemy || target.Kind == ActorKind.Thief || target.Rider?.IsEnemy == true;
-            if (friendly ? !hostile : target != Hero && target.Rider != Hero)
+            if (friendly ? !hostile : target.Player == null && target.Rider?.Player == null)
                 continue;
             var body = target.Animation.Current;
             // Grab/throw scripts omit body bounds during the carried poses. Keep the
             // hero hittable there so another enemy can interrupt the grapple.
-            if (target == Hero && target.State is FighterState.Grabbing or FighterState.Throwing &&
+            if (target.Player != null && target.State is FighterState.Grabbing or FighterState.Throwing &&
                 (body.Body[1] <= body.Body[0] || body.Body[3] <= body.Body[2]))
                 body = m_data.Animations[target.Moves.Idle][0];
             if (!AttackOverlapsBody(actor, step, attack, target, body))
@@ -2278,7 +2378,7 @@ internal sealed class Game
 
     private void ScatterHitFragments(Fighter source, Fighter target, int[] attack)
     {
-        if ((!target.IsEnemy && target != Hero) || target.Health <= 0 || attack[1] <= 0)
+        if ((!target.IsEnemy && target.Player == null) || target.Health <= 0 || attack[1] <= 0)
             return;
         var swing = source.Animation.Current;
         var hitX = source.X + (swing.Dx + (attack[3] + attack[4]) * 0.5) * source.Facing;
@@ -2320,7 +2420,7 @@ internal sealed class Game
             target.Moves = target.FreeMoves;
             target.SetState(FighterState.Idle, target.Moves.Idle);
             rider.Mount = null;
-            rider.MountCooldown = rider == Hero ? 60 : 180;
+            rider.MountCooldown = rider.Player != null ? 60 : 180;
             target = rider;
             target.Invulnerable = 0;
             knock = true;
@@ -2345,10 +2445,10 @@ internal sealed class Game
         Damage(target, damage);
         if (target.Kind == ActorKind.Skeleton && (reaction is 1 or 2 || knock || target.Health == 0 || target.Hits >= 2))
             EmitSound(ArcadeSound.SkeletonHit, target);
-        else if (target == Hero && reaction == 12 && target.Y >= Ground(target.X, target.Z))
+        else if (target.Player != null && reaction == 12 && target.Y >= Ground(target.X, target.Z))
             EmitSound(ArcadeSound.CrushingBlow, target);
         else if (target.Health > 0)
-            EmitSound(target == Hero && reaction is 3 or 4 ? ArcadeSound.SoldierHeavyRecoil : ArcadeSound.Hit, target);
+            EmitSound(target.Player != null && reaction is 3 or 4 ? ArcadeSound.SoldierHeavyRecoil : ArcadeSound.Hit, target);
         if (target.Health == 0 && (target.Kind != ActorKind.DeathAdder || AreaIndex != 4))
             EmitSound(DeathVoice(target), target);
         if (target.Health > 0 && (target.Moves == Moves.Heninger || target.Moves == Moves.Longmoan || target.Moves == Moves.FastLongmoan))
@@ -2472,7 +2572,7 @@ internal sealed class Game
 
     private void Die(Fighter actor)
     {
-        if (actor == Hero)
+        if (actor.Player != null)
             actor.SetState(FighterState.Respawning);
         else
         {
@@ -2686,16 +2786,18 @@ internal sealed class Game
                 actor.SetState(FighterState.Gone);
                 return;
             }
-            if (Hero.Health > 0 && Hero.State != FighterState.Sleeping && Math.Abs(actor.Y - Hero.Y) < 8 && Math.Abs(actor.X - Hero.X) < 16 && Math.Abs(actor.Z - Hero.Z) < 10)
+            var collector = m_players.FirstOrDefault(p => p.IsAlive && p.Hero.State != FighterState.Sleeping &&
+                Math.Abs(actor.Y - p.Hero.Y) < 8 && Math.Abs(actor.X - p.Hero.X) < 16 && Math.Abs(actor.Z - p.Hero.Z) < 10);
+            if (collector != null)
             {
                 if (actor.Kind == ActorKind.Food)
-                    Hero.Health = Math.Min(MaxHeroHealth, Hero.Health + FoodHealing);
+                    collector.Hero.Health = Math.Min(MaxHeroHealth, collector.Hero.Health + FoodHealing);
                 else
                 {
                     var point = ProjectView(actor.X, actor.Z, actor.Y);
-                    var slot = Potions < Character.PotionCapacity ? Potions : -1;
-                    m_potionPickups.Add(new PotionPickup(actor.X, actor.Z, actor.Y, point.X, point.Y, TickCount, slot));
-                    Potions = Math.Min(Character.PotionCapacity, Potions + 1);
+                    var slot = collector.Potions < collector.Character.PotionCapacity ? collector.Potions : -1;
+                    m_potionPickups.Add(new PotionPickup(actor.X, actor.Z, actor.Y, point.X, point.Y, TickCount, slot, collector.Index));
+                    collector.Potions = Math.Min(collector.Character.PotionCapacity, collector.Potions + 1);
                 }
                 EmitSound(ArcadeSound.Pickup, actor);
                 FadePickup(actor);
@@ -2719,7 +2821,7 @@ internal sealed class Game
             actor.Animation.Tick();
             if (actor.Owner?.State == FighterState.Stamping)
                 return;
-            if (actor.Owner == null && actor.Animation.Address == 0xa35c && Math.Abs(Hero.X - actor.X) >= 128)
+            if (actor.Owner == null && actor.Animation.Address == 0xa35c && Math.Abs(NearestTarget(actor).X - actor.X) >= 128)
                 return;
             actor.Owner = null;
             actor.Animation.Play(actor.Animation.Address == 0xa342 ? 0xa0ac : 0xa10e);

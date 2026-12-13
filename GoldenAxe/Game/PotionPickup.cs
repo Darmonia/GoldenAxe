@@ -8,7 +8,7 @@ namespace GoldenAxe;
 /// <summary>
 /// Keeps a collected potion's world burst and screen-space journey to the magic meter alive.
 /// </summary>
-internal readonly record struct PotionPickup(double X, double Z, double Y, double ScreenX, double ScreenY, int Tick, int Slot)
+internal readonly record struct PotionPickup(double X, double Z, double Y, double ScreenX, double ScreenY, int Tick, int Slot, int Player = 0)
 {
     public const int Lifetime = 64;
 }

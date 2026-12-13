@@ -45,6 +45,8 @@ internal sealed class Fighter
     public int PickupTick = -1;
     public int RespawnTick = -1;
     public Fighter Mount, Rider, Victim, HeldBy, Owner, PendingMount;
+    /// <summary>Set on the heroes only; links the fighter to its player slot.</summary>
+    internal Player Player;
     public bool IsMount => Kind is ActorKind.Chicken or ActorKind.BlueDragon or ActorKind.RedDragon;
     public Moves FreeMoves => Kind is ActorKind.BlueDragon or ActorKind.RedDragon ? Moves.BlueDragon : Moves.Chicken;
     public bool FlameStarted;
