@@ -1870,6 +1870,10 @@ internal sealed class ArcadeRenderer
     internal void DrawPauseLabel(PixelScreenData screen, Rgb ink) =>
         DrawLabel(screen, "PAUSE", (screen.Height - 8) / 2, ink);
 
+    /// <summary>Draws a line of text, centred, over whatever is already on screen.</summary>
+    internal void DrawCaption(PixelScreenData screen, string text, int top, Rgb ink) =>
+        DrawLabel(screen, text, top, ink);
+
     private void DrawLabel(PixelScreenData screen, string label, int top, Rgb ink)
     {
         // Bake the scene first so the lettering stays legible even during a full palette fade.

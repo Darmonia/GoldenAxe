@@ -64,7 +64,7 @@ public class GamepadControllerTests
     public unsafe void VirtualPadMovesAttacksJumpsCastsAndReleasesOnDisconnect()
     {
         var controls = new KeyboardController();
-        using var reader = GamepadController.TryOpen(controls.SetKey);
+        using var reader = GamepadHub.TryOpen((_, key, down) => controls.SetKey(key, down));
         Assert.That(reader, Is.Not.Null, SDL_GetError());
         if (SDL_HasGamepad())
             Assert.Ignore("The single-player game selects the first connected gamepad.");

@@ -17,6 +17,7 @@ internal sealed class HeroSelection
     private readonly ArcadeData m_data;
     private readonly byte[][] m_pens;
     private readonly bool m_demo;
+    private readonly int m_excluded;
     private int m_target, m_previousDirection, m_age;
     private double m_position;
     private readonly Action<ArcadeSound, float> m_playSound;
@@ -26,14 +27,16 @@ internal sealed class HeroSelection
     internal int Hero => (m_target % 3 + 3) % 3;
     internal Rgb[] Palette => m_skull.Palette;
 
-    internal static HeroSelection Load(ArcadeData data, int hero, bool demo, Action<ArcadeSound, float> playSound = null)
+    /// <param name="excluded">A hero already taken by the other player, or -1. It cannot be chosen.</param>
+    internal static HeroSelection Load(ArcadeData data, int hero, bool demo, Action<ArcadeSound, float> playSound = null, int excluded = -1)
     {
         var skull = ArcadeTitleCard.Load("select.png", 256);
-        return skull == null ? null : new HeroSelection(data, skull, Math.Clamp(hero, 0, 2), demo, playSound);
+        return skull == null ? null : new HeroSelection(data, skull, Math.Clamp(hero, 0, 2), demo, playSound, excluded);
     }
 
-    private HeroSelection(ArcadeData data, ArcadeTitleCard skull, int hero, bool demo, Action<ArcadeSound, float> playSound)
+    private HeroSelection(ArcadeData data, ArcadeTitleCard skull, int hero, bool demo, Action<ArcadeSound, float> playSound, int excluded)
     {
+        m_excluded = excluded;
         m_data = data;
         m_playSound = playSound;
         m_skull = skull;
@@ -61,9 +64,14 @@ internal sealed class HeroSelection
             // The demo turns the carousel once to bring its chosen hero to the front.
             var direction = m_demo && m_age == 36 ? 1 : input.X;
             if (direction != 0 && direction != m_previousDirection)
+            {
                 m_target -= direction;
+                // Step over a hero the other player has already taken.
+                if (Hero == m_excluded)
+                    m_target -= direction;
+            }
             m_previousDirection = direction;
-            if (input.AdvanceDialogue || m_demo && m_age >= 146)
+            if (input.AdvanceDialogue && Hero != m_excluded || m_demo && m_age >= 146)
             {
                 // The set-6 sound latch receives these commands on consecutive frames.
                 m_playSound?.Invoke(Hero == 0 ? ArcadeSound.SpellCharge : ArcadeSound.FireballImpact, 0.5f);

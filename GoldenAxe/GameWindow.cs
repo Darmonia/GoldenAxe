@@ -24,7 +24,7 @@ internal sealed class GameWindow : Window
     private WindowState m_windowedState;
     private bool m_fullscreenKeyHeld;
     private readonly Campaign m_campaign;
-    private GamepadController m_gamepad;
+    private GamepadHub m_gamepad;
 
     public GameWindow(bool sound)
     {
@@ -48,7 +48,7 @@ internal sealed class GameWindow : Window
         m_timer.Tick += (_, _) => UpdateFrame();
         Opened += (_, _) =>
         {
-            m_gamepad = GamepadController.TryOpen(m_campaign.SetGamepadKey);
+            m_gamepad = GamepadHub.TryOpen(m_campaign.SetGamepadKey, m_campaign.GamepadConnectionChanged);
             m_clock.Start();
             m_timer.Start();
         };

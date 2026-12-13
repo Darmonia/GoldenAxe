@@ -30,8 +30,18 @@ internal sealed class Campaign : IDisposable
     private ArcadeRenderer m_renderer;
     private CodedController m_controller;
     private readonly KeyboardController m_keyboard = new();
-    private readonly HashSet<Key> m_pressedKeys = [];
-    private readonly HashSet<Key> m_gamepadKeys = [];
+    private readonly KeyboardController m_partnerKeyboard = new();
+    // Keys held by each input device. The keyboard is device 0; gamepads use their SDL joystick id.
+    private readonly Dictionary<int, HashSet<Key>> m_deviceKeys = [];
+    // Which device drives each player in a co-op game. A null slot is waiting for a controller.
+    private readonly int?[] m_slotDevice = new int?[Player.MaxPlayers];
+    private int? m_starterDevice;
+    private bool m_coop;
+    private int m_selectingSlot;
+    private int m_firstHero = -1;
+    private bool m_autoPaused;
+    internal const int KeyboardDevice = 0;
+    private const int UnnumberedGamepad = -1;
     private readonly PixelScreenData m_pixels;
     private double m_accumulator;
     private int m_endTicks;
@@ -67,19 +77,61 @@ internal sealed class Campaign : IDisposable
     private bool IsInteractive => m_controller == null;
     private bool CanSave => IsInteractive && CanPause && m_map == null && !m_game.Complete && !m_game.GameOver;
 
-    public void SetKey(Key key, bool down) => SetKey(key, down, m_pressedKeys, m_gamepadKeys);
+    public void SetKey(Key key, bool down) => SetDeviceKey(KeyboardDevice, key, down);
 
-    public void SetGamepadKey(Key key, bool down) => SetKey(key, down, m_gamepadKeys, m_pressedKeys);
+    public void SetGamepadKey(Key key, bool down) => SetDeviceKey(UnnumberedGamepad, key, down);
 
-    private void SetKey(Key key, bool down, HashSet<Key> source, HashSet<Key> other)
+    public void SetGamepadKey(int pad, Key key, bool down) => SetDeviceKey(pad, key, down);
+
+    /// <summary>A pad that is unplugged gives up its player, who waits for any device to take over.</summary>
+    public void GamepadConnectionChanged(int pad, bool connected)
     {
+        if (connected)
+            return;
+        m_deviceKeys.Remove(pad);
+        for (var slot = 0; slot < m_slotDevice.Length; slot++)
+        {
+            if (m_slotDevice[slot] != pad)
+                continue;
+            m_slotDevice[slot] = null;
+            KeyboardFor(slot).Clear();
+        }
+        if (m_starterDevice == pad)
+            m_starterDevice = null;
+    }
+
+    private KeyboardController KeyboardFor(int slot) => slot == 0 ? m_keyboard : m_partnerKeyboard;
+
+    // Until two players have joined, every device plays player one, as in a solo game.
+    private int? SlotOf(int device)
+    {
+        if (!m_coop)
+            return 0;
+        for (var slot = 0; slot < m_slotDevice.Length; slot++)
+            if (m_slotDevice[slot] == device)
+                return slot;
+        return null;
+    }
+
+    private bool HeldByAnotherDevice(int slot, int device, Key key) =>
+        m_deviceKeys.Any(d => d.Key != device && d.Value.Contains(key) && SlotOf(d.Key) == slot);
+
+    private bool WaitingForController => m_coop && m_slotDevice.Any(d => d == null);
+
+    private void SetDeviceKey(int device, Key key, bool down)
+    {
+        if (!m_deviceKeys.TryGetValue(device, out var keys))
+            m_deviceKeys[device] = keys = [];
         if (!down)
         {
-            if (source.Remove(key) && !other.Contains(key))
-                m_keyboard.SetKey(key, false);
+            if (keys.Remove(key) && SlotOf(device) is { } owner && !HeldByAnotherDevice(owner, device, key))
+                KeyboardFor(owner).SetKey(key, false);
             return;
         }
-        if (!source.Add(key) || other.Contains(key))
+        if (!keys.Add(key))
+            return;
+        var slot = SlotOf(device);
+        if (slot is { } held && HeldByAnotherDevice(held, device, key))
             return;
         // These must come first: any other key starts the title, leaves the demo or fades the album.
         if (key == Key.F5)
@@ -90,7 +142,7 @@ internal sealed class Campaign : IDisposable
         }
         if (key == Key.F9)
         {
-            LoadCheckpoint();
+            LoadCheckpoint(device);
             return;
         }
         if (ShowingAlbum)
@@ -98,23 +150,64 @@ internal sealed class Campaign : IDisposable
             m_albumFadeAt = Math.Min(m_albumFadeAt, m_mapSeconds);
             return;
         }
+        // A device that is not playing can take over a player whose controller went missing.
+        if (slot == null)
+        {
+            Adopt(device);
+            return;
+        }
+        // On the hero screen, Start (or P) on a second device brings in the second player.
+        if (key == Key.P && !m_coop && IsInteractive && m_selection != null && m_starterDevice is { } first && first != device)
+        {
+            Join(first, device);
+            return;
+        }
         if (key == Key.P && CanPause)
-            m_keyboard.SetKey(key, true);
+            KeyboardFor(slot.Value).SetKey(key, true);
         else if (m_pause.Paused)
             return;
         else if (!IsInteractive || key == Key.Escape && m_selection != null)
             StartCycle();
         else if (m_introTicks == 0 && m_titleSeconds.HasValue)
+        {
+            m_starterDevice = device;
             StartSelection(demo: false);
+        }
         else
-            m_keyboard.SetKey(key, true);
+        {
+            if (m_selection != null)
+                m_starterDevice ??= device;
+            KeyboardFor(slot.Value).SetKey(key, true);
+        }
+    }
+
+    private void Join(int first, int second)
+    {
+        m_coop = true;
+        m_selectingSlot = 0;
+        m_slotDevice[0] = first;
+        m_slotDevice[1] = second;
+        m_keyboard.Clear();
+        m_partnerKeyboard.Clear();
+    }
+
+    private void Adopt(int device)
+    {
+        for (var slot = 0; slot < m_slotDevice.Length; slot++)
+        {
+            if (m_slotDevice[slot] != null)
+                continue;
+            m_slotDevice[slot] = device;
+            KeyboardFor(slot).Clear();
+            return;
+        }
     }
 
     public void ClearInput()
     {
-        m_pressedKeys.Clear();
-        m_gamepadKeys.Clear();
+        m_deviceKeys.Clear();
         m_keyboard.Clear();
+        m_partnerKeyboard.Clear();
     }
 
     public void Dispose()
@@ -152,17 +245,37 @@ internal sealed class Campaign : IDisposable
 
     private void UpdateScene(double elapsed)
     {
-        if (m_keyboard.TakePausePress() && CanPause)
+        var pausePressed = m_keyboard.TakePausePress() | (m_coop && m_partnerKeyboard.TakePausePress());
+        // A co-op game stops until every player has a controller again.
+        var needController = WaitingForController && CanPause && m_map == null && m_game.IsCoop;
+        if (needController && !m_pause.Paused)
+        {
+            m_pause.Toggle(m_game, false);
+            m_audio?.SetPaused(true);
+            m_autoPaused = true;
+        }
+        else if (!needController && m_autoPaused)
+        {
+            m_autoPaused = false;
+            if (m_pause.Paused)
+            {
+                m_pause.Toggle(m_game, m_map != null);
+                m_audio?.SetPaused(false);
+            }
+        }
+        else if (pausePressed && CanPause && !needController)
         {
             m_pause.Toggle(m_game, m_map != null);
             m_audio?.SetPaused(m_pause.Paused);
-            m_keyboard.Read();
+            ReadInputs();
         }
         if (m_pause.Paused)
         {
-            m_keyboard.Read();
+            ReadInputs();
             Draw(FadeLevel(m_game, m_endTicks));
             m_pause.Draw(m_pixels, m_renderer, m_game, elapsed);
+            if (needController)
+                m_renderer.DrawCaption(m_pixels, $"PLAYER {(m_slotDevice[0] == null ? 1 : 2)}: PRESS A BUTTON", 136, PlayerInk(m_slotDevice[0] == null ? 0 : 1));
             return;
         }
         if (m_introTicks == 0 && m_titleSeconds is double titleAge)
@@ -176,7 +289,7 @@ internal sealed class Campaign : IDisposable
         else
         {
             m_mapSeconds += Math.Max(0, elapsed);
-            if (ShowingAlbum ? AlbumBrightness <= 0 : (IsInteractive && m_keyboard.Read().AdvanceDialogue) || !m_map.AdvanceTo(m_mapSeconds))
+            if (ShowingAlbum ? AlbumBrightness <= 0 : (IsInteractive && ReadInputs().Any(i => i.AdvanceDialogue)) || !m_map.AdvanceTo(m_mapSeconds))
             {
                 m_map.Draw(m_pixels, null, double.PositiveInfinity);
                 m_map.Dispose();
@@ -200,19 +313,32 @@ internal sealed class Campaign : IDisposable
 
             if (m_selection != null)
             {
-                if (m_selection.Tick(IsInteractive ? m_keyboard.Read() : default))
+                if (m_selection.Tick(IsInteractive ? KeyboardFor(m_selectingSlot).Read() : default))
                 {
                     int hero = m_selection.Hero;
-                    if (IsInteractive)
+                    if (IsInteractive && m_selectingSlot == 0)
                         HeroPreference.Selected = hero;
-                    if (m_game.Character != HeroDefinition.All[hero])
+                    if (m_coop && m_selectingSlot == 0)
+                    {
+                        // Player one has chosen. Turn the skull for player two, who cannot pick the same hero.
+                        m_firstHero = hero;
+                        m_selectingSlot = 1;
+                        m_selection = HeroSelection.Load(m_data, (hero + 1) % 3, demo: false, m_game.PlaySound, excluded: hero);
+                        m_keyboard.Clear();
+                        m_partnerKeyboard.Clear();
+                        continue;
+                    }
+                    if (m_coop)
+                        StartGame(m_firstHero, hero);
+                    else if (m_game.Character != HeroDefinition.All[hero] || m_game.IsCoop)
                         StartGame(hero);
                     m_selection = null;
                     m_keyboard.Clear();
+                    m_partnerKeyboard.Clear();
                 }
                 continue;
             }
-            m_game.Tick(IsInteractive ? m_keyboard.Read() : m_controller.Read(m_game));
+            m_game.TickPlayers(IsInteractive ? ReadInputs() : [m_controller.Read(m_game)]);
             if ((m_game.Complete || m_game.GameOver) && ++m_endTicks >= EndDelayTicks(m_game))
             {
                 m_keyboard.Clear();
@@ -290,6 +416,7 @@ internal sealed class Campaign : IDisposable
         if (m_selection != null)
         {
             m_selection.Draw(pixels, m_selection.Palette);
+            DrawSelectionCaption(pixels);
             return;
         }
 
@@ -310,7 +437,24 @@ internal sealed class Campaign : IDisposable
         BeginArea(m_game.ContinueIn(m_data));
     }
 
-    private void LoadCheckpoint()
+    private static readonly Rgb[] s_playerInk = [new Rgb(255, 220, 0), new Rgb(90, 170, 255)];
+
+    private static Rgb PlayerInk(int slot) => s_playerInk[slot];
+
+    // One input per player. Both streams are read every tick so neither accumulates stale taps.
+    private GameInput[] ReadInputs() => m_coop ? [m_keyboard.Read(), m_partnerKeyboard.Read()] : [m_keyboard.Read()];
+
+    private void DrawSelectionCaption(PixelScreenData pixels)
+    {
+        if (!IsInteractive)
+            return;
+        if (m_coop)
+            m_renderer.DrawCaption(pixels, $"PLAYER {m_selectingSlot + 1}", 8, PlayerInk(m_selectingSlot));
+        else
+            m_renderer.DrawCaption(pixels, "2ND PLAYER: PRESS START (P)", 8, Rgb.White);
+    }
+
+    private void LoadCheckpoint(int device)
     {
         // Read first, so a missing or damaged save leaves the current screen alone.
         if (m_saveGame.Load() is not { } checkpoint)
@@ -320,6 +464,14 @@ internal sealed class Campaign : IDisposable
         ResetScreens();
         m_introTicks = 0;
         m_titleSeconds = null;
+        // A co-op save keeps the pairing already made, or waits for the second controller to press a button.
+        var wasPaired = m_coop && m_slotDevice.All(d => d != null);
+        m_coop = checkpoint.Partner != null;
+        m_starterDevice = device;
+        if (!m_coop)
+            m_slotDevice.AsSpan().Clear();
+        else if (!wasPaired)
+            (m_slotDevice[0], m_slotDevice[1]) = (device, null);
         LoadArea(checkpoint.Area);
         m_album = new VictoryAlbum();
         BeginArea(Game.StartFrom(checkpoint, m_data));
@@ -333,6 +485,10 @@ internal sealed class Campaign : IDisposable
         m_selection = null;
         m_controller = null;
         m_keyboard.Clear();
+        m_partnerKeyboard.Clear();
+        m_autoPaused = false;
+        m_selectingSlot = 0;
+        m_firstHero = -1;
         m_accumulator = 0;
         m_endTicks = 0;
     }
@@ -340,6 +496,9 @@ internal sealed class Campaign : IDisposable
     private void StartCycle()
     {
         ResetScreens();
+        m_coop = false;
+        m_starterDevice = null;
+        m_slotDevice.AsSpan().Clear();
         LoadArea(0);
         StartGame(HeroPreference.Selected);
         m_fadeInTitle = m_introTicks > 0;
@@ -356,10 +515,10 @@ internal sealed class Campaign : IDisposable
         m_keyboard.Clear();
     }
 
-    private void StartGame(int hero)
+    private void StartGame(int hero, int? partner = null)
     {
         m_album = new VictoryAlbum();
-        BeginArea(new Game(m_data, hero, playOpening: true));
+        BeginArea(new Game(m_data, hero, playOpening: true, partner: partner));
     }
 
     private void BeginArea(Game game)
