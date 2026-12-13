@@ -261,6 +261,35 @@ public class CoopGameTests
         Assert.That(game.Players[0].Hero.X, Is.Not.EqualTo(game.Players[1].Hero.X));
     }
 
+    [TestCase(0)]
+    [TestCase(1)]
+    [TestCase(2)]
+    [TestCase(3)]
+    [TestCase(4)]
+    public void TwoPlayersRandomlyBrawlingThroughAnAreaNeverBreakTheSimulation(int area)
+    {
+        var random = new Random(area * 7 + 1);
+        var game = NewCoop(area % 3, (area + 1) % 3, area);
+        var pixels = new PixelScreenData(ArcadeData.Width, ArcadeData.Height, m_areas[area].Palette);
+        var renderer = new ArcadeRenderer(m_areas[area]);
+        GameInput Roll() => new(random.Next(-1, 2), random.Next(-1, 2), random.Next(8) == 0, random.Next(40) == 0,
+            random.Next(300) == 0, random.Next(30) == 0, random.Next(50) == 0);
+        for (var tick = 0; tick < 5000 && !game.GameOver; tick++)
+        {
+            game.TickPlayers([Roll(), Roll()]);
+            if (tick % 250 == 0)
+                renderer.Draw(pixels, game, effectOpacity: 255);
+            foreach (var player in game.Players)
+            {
+                Assert.That(player.Hero.Health, Is.InRange(0, Game.MaxHeroHealth));
+                Assert.That(player.Potions, Is.InRange(0, player.Character.PotionCapacity));
+                Assert.That(player.Lives, Is.InRange(0, Game.StartingLives));
+                if (player.IsAlive && !game.IsCamp)
+                    Assert.That(player.Body.X, Is.InRange(game.Progress + 12 - 1, game.Progress + 305 + 1));
+            }
+        }
+    }
+
     [Test]
     public void HealthBarsAndMeterOfBothPlayersAreDrawnWithoutOverlap()
     {

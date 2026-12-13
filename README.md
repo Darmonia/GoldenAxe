@@ -70,6 +70,28 @@ Leave the title screen idle for 15 seconds to watch a hero play. Press Attack du
 
 There is one save slot. F5 works during play or while paused and keeps the health, lives and potions you had when you entered the area. **SAVED** briefly appears when the save succeeds. Saving in camp records the start of the area you just finished. F9 works on any screen and replaces the current game without asking.
 
+## Two-player co-op
+
+Two people can play together on one screen, each with their own hero, health, lives and magic potions.
+
+1. Player 1 starts the game from the title screen with a key or a gamepad button, as usual. That device is now player 1.
+2. While the skull is showing, player 2 presses **P** (keyboard) or **Start / Options** (gamepad) on a *different* device. The top of the screen changes to "PLAYER 1".
+3. Player 1 chooses a hero with Attack. The skull turns again for player 2, who picks one of the other two heroes.
+
+Any mix works: two gamepads, or one keyboard and one gamepad. Each device only controls its own hero, with the same controls as in the table above. A single keyboard cannot be shared by two players.
+
+What changes when two people play:
+
+- Both heroes share one screen. The view scrolls when the hero furthest ahead passes the middle, and the other hero cannot fall off the left edge.
+- Enemies go for whichever living hero is nearest. Each hero has their own health, lives and potions, and picks up the potions and food they walk over.
+- Magic works as in the arcade: the screen freezes while one hero casts, using only that hero's potions.
+- A hero who runs out of lives stays out, and the other keeps playing. The game ends when both are out.
+- In camp, both heroes sleep by the fire.
+- If a gamepad is unplugged, the game pauses and shows which player is missing. Plug the pad back in, or press a button on any other device that is not already playing, to carry on.
+- F5 / F9 save and load both players. A two-player save is a new format that earlier versions of the game ignore; one-player saves are unchanged.
+
+Solo play is unchanged: with only one player, every keyboard and gamepad still controls the same hero.
+
 ## A couple of my other projects
 
 I first built Golden Axe as a playable screensaver for [G33kShell](https://github.com/deanthecoder/G33kShell).
