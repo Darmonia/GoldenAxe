@@ -33,7 +33,7 @@ internal sealed class GamepadMapper
     // Process the dismount modifier before jump if both arrive in the same sample.
     private static readonly (SDL_GamepadButton Button, Key Key)[] Bindings =
     [
-        (SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, Key.LeftShift),
+        (SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, Key.LeftShift), (SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, Campaign.CreditKey),
         (SDL_GAMEPAD_BUTTON_DPAD_LEFT, Key.Left), (SDL_GAMEPAD_BUTTON_DPAD_RIGHT, Key.Right),
         (SDL_GAMEPAD_BUTTON_DPAD_UP, Key.Up), (SDL_GAMEPAD_BUTTON_DPAD_DOWN, Key.Down),
         (SDL_GAMEPAD_BUTTON_WEST, Key.LeftCtrl), (SDL_GAMEPAD_BUTTON_SOUTH, Key.Space),

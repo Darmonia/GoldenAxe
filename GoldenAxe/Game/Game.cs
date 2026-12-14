@@ -324,6 +324,33 @@ internal sealed class Game
         return player;
     }
 
+    /// <summary>True when a spent credit can bring this player back: they are out of lives and the area is still being fought.</summary>
+    internal bool CanContinue(Player player) => player.Out && !IsCamp && !Complete;
+
+    /// <summary>
+    /// Spends a continue on an eliminated player: full health and lives, back in at the left of the screen,
+    /// briefly invulnerable. If everyone was out, the game is no longer over.
+    /// </summary>
+    internal void Continue(Player player)
+    {
+        if (!CanContinue(player))
+            throw new InvalidOperationException("That player cannot continue now.");
+        var actor = player.Hero;
+        player.Out = false;
+        player.Lives = StartingLives;
+        GameOver = false;
+        EndStateTicks = 0;
+        actor.Health = HeroHealthLimit;
+        actor.Vx = actor.Vy = 0;
+        actor.Facing = 1;
+        actor.X = Progress + 70 + 24 * player.Index;
+        actor.Z = FindFloor(actor.X, 4240 + 14 * player.Index, keepVisible: true);
+        actor.Y = Ground(actor.X, actor.Z);
+        actor.Invulnerable = 120;
+        actor.RespawnTick = TickCount;
+        actor.SetState(FighterState.Idle, actor.Moves.Idle);
+    }
+
     /// <summary>Captures what the player carries into an area. Take it as the area starts.</summary>
     internal AreaCheckpoint CreateCheckpoint() =>
         new(AreaIndex, Array.IndexOf(HeroDefinition.All, Character), Hero.Health, Lives, Potions, Difficulty)

@@ -57,17 +57,21 @@ Press a key or the left face button on a connected gamepad to start. At the skul
 | Move | Arrow keys | D-pad or left stick |
 | Run | Double-tap Left or Right | Double-tap left or right on the D-pad or stick |
 | Attack, choose a hero, advance dialogue or skip the map | Ctrl or S | Left face button (Xbox X / PlayStation □) |
-| Jump | Space or D | Top face button (Y / △) |
+| Jump | Space or D | Bottom face button (A / ✕) |
 | Cast magic | Tab or A | Right face button (B / ○) |
 | Dismount | Shift + Space or Shift + D | Left shoulder + Jump |
 | Toggle between CRT and Original | F2 (Fn + F2 on some Macs) | — |
 | Toggle fullscreen | Alt + Enter (Windows/Linux), Command + Return (Mac) | — |
 | Pause or resume | P | Start / Options |
+| Insert a coin (credit, up to 9) | 5 | Right shoulder (RB / R1) |
+| Continue after running out of lives | P, with a credit inserted | Start / Options |
 | Save the start of the current area | F5 | — |
 | Load the saved area | F9 | — |
 | Return from hero selection to the title | Esc | Back / View / Create |
 
-CRT is on by default and softens horizontal pixel transitions while adding scanlines and subtle RGB phosphor stripes. Original shows the unfiltered pixels. The effect fades out at small window sizes to avoid banding.
+CRT is on by default. Where the graphics card allows, it is a shadow-mask television: scanlines that swell with brightness, a phosphor triad mask, a soft glow around bright areas, slight screen curvature and vignetting. Without a GPU it falls back to a lighter filter that softens horizontal pixel transitions and adds scanlines and subtle RGB phosphor stripes. Original shows the unfiltered pixels. The effect fades out at small window sizes to avoid banding. If the shader cannot run, the reason is written to the input log.
+
+**Credits.** Press the coin key or the right shoulder button to insert a credit (the counter shows on the title and hero screens, and a short notice appears in play). With no credits the game plays exactly as before. With a credit in the machine, a game over waits ten seconds on \"CONTINUE\": press Start to spend the credit and carry on with full health and lives. In co-op, a player who has run out of lives can return the same way, using their own Start button, while the other keeps playing. An unused credit stays for the next game.
 
 Leave the title screen idle for 15 seconds to watch a hero play. Press Attack during autoplay to return to the title. Launch with `--mute` for quiet play.
 

@@ -50,6 +50,12 @@ internal sealed class Campaign : IDisposable
     private double m_noticeSeconds;
     private bool m_padStatusShown;
     internal const int KeyboardDevice = 0;
+    /// <summary>Inserts a coin: the keyboard's 5 key, as in MAME, or a gamepad's right bumper.</summary>
+    internal const Key CreditKey = Key.D5;
+    internal const int MaxCredits = 9;
+    private const int ContinueTicks = 10 * 60;
+    private int m_credits;
+    private int m_continueTicks;
     private const int UnnumberedGamepad = -1;
     private readonly PixelScreenData m_pixels;
     private double m_accumulator;
@@ -170,11 +176,19 @@ internal sealed class Campaign : IDisposable
                 m_padStatusShown = !m_padStatusShown;
             return;
         }
+        if (key == CreditKey)
+        {
+            if (!repeated)
+                AddCredit();
+            return;
+        }
         if (m_joinSelection != null)
         {
             HandleJoinSelectionKey(device, key);
             return;
         }
+        if (TryContinue(device, key))
+            return;
         if (TryLateJoin(device, key))
             return;
         // On the hero screen the first device to touch the game is the solo player; any other device's Start joins.
@@ -266,6 +280,67 @@ internal sealed class Campaign : IDisposable
     // the second player enters with the next stage. The keyboard never joins as player two.
 
     internal bool JoinSelecting => m_joinSelection != null;
+
+    // ---- Credits ------------------------------------------------------------------------------------------------
+    // A coin (CreditKey) can be inserted at any time. Start from a player who is out of lives spends one credit to
+    // bring them back with full health and lives; after a game over the screen waits ten seconds for that.
+    // With no credits the game behaves exactly as before.
+
+    internal int Credits => m_credits;
+
+    internal void AddCredit()
+    {
+        if (m_credits >= MaxCredits)
+        {
+            ShowNotice($"CREDITS {m_credits} (MAX)");
+            return;
+        }
+        m_credits++;
+        InputTrace.Write($"credit added: {m_credits}");
+        m_game?.PlaySound?.Invoke(ArcadeSound.Pickup, 0.5f);
+        ShowNotice($"CREDITS {m_credits}");
+    }
+
+    // Who is out of lives, so a spent credit could bring them back. Null while a credit has no use.
+    private Player OutPlayer(int? device = null)
+    {
+        if (m_game == null || m_controller != null || m_map != null || m_selection != null || !CanPause && !m_game.GameOver || m_pause.Paused)
+            return null;
+        foreach (var player in m_game.Players)
+        {
+            var owner = m_coop ? m_slotDevice[player.Index] : (int?)null;
+            if (m_game.CanContinue(player) && (device == null || !m_coop || owner == device))
+                return player;
+        }
+        return null;
+    }
+
+    private bool TryContinue(int device, Key key)
+    {
+        if (key != Key.P || m_credits <= 0 || OutPlayer(device) is not { } player)
+            return false;
+        // In co-op only the player's own pad counts; a pad nobody uses cannot spend credits.
+        if (m_coop && SlotOf(device) != player.Index)
+            return false;
+        m_credits--;
+        m_game.Continue(player);
+        m_endTicks = 0;
+        m_continueTicks = 0;
+        ClearControllers();
+        InputTrace.Write($"continue: player {player.Index + 1} by device={device}, credits left {m_credits}");
+        ShowNotice($"PLAYER {player.Index + 1} CONTINUES");
+        return true;
+    }
+
+    private string ContinuePrompt()
+    {
+        if (m_credits <= 0 || OutPlayer() is not { } player)
+            return null;
+        return m_game.GameOver
+            ? $"CONTINUE {Math.Max(0, (ContinueTicks - m_continueTicks + 59) / 60)}   PRESS START"
+            : $"PLAYER {player.Index + 1}: PRESS START TO CONTINUE";
+    }
+
     internal string Notice => m_noticeSeconds > 0 ? m_notice : null;
 
     private bool InSoloPlay => !m_coop && m_controller == null && m_game != null && CanPause && m_map == null && m_selection == null;
@@ -383,10 +458,17 @@ internal sealed class Campaign : IDisposable
 
     private void DrawOverlays(double elapsed)
     {
+        if (m_game != null && m_introTicks == 0 && ContinuePrompt() is { } prompt)
+            m_renderer.DrawCaption(m_pixels, prompt, 124, PlayerInk(m_game.GameOver ? 0 : OutPlayer().Index));
+        // The coin counter shows wherever a coin could be used to start a game.
+        if (m_credits > 0 && m_introTicks == 0 && (m_titleSeconds.HasValue || m_selection != null))
+            m_renderer.DrawCaption(m_pixels, $"CREDITS {m_credits}", 212, Rgb.White);
         if (m_noticeSeconds > 0)
         {
             m_noticeSeconds = Math.Max(0, m_noticeSeconds - Math.Max(0, elapsed));
-            m_renderer.DrawCaption(m_pixels, m_notice, 112, PlayerInk(1));
+            // The title and hero screens are artwork; they show the coin counter at the bottom instead.
+            if (!m_titleSeconds.HasValue && m_selection == null)
+                m_renderer.DrawCaption(m_pixels, m_notice, 112, PlayerInk(1));
         }
         var flash = Environment.TickCount64 - PadMonitor.LastEventTick < PadMonitor.FlashMilliseconds &&
             (m_titleSeconds.HasValue || m_selection != null || m_joinSelection != null || m_pause.Paused);
@@ -559,7 +641,13 @@ internal sealed class Campaign : IDisposable
                 continue;
             }
             m_game.TickPlayers(IsInteractive ? ReadInputs() : [m_controller.Read(m_game)]);
-            if ((m_game.Complete || m_game.GameOver) && ++m_endTicks >= EndDelayTicks(m_game))
+            // With a credit in the machine, a game over waits a few seconds for someone to press Start.
+            var waitingToContinue = m_game.GameOver && IsInteractive && m_credits > 0 && m_continueTicks < ContinueTicks;
+            if (waitingToContinue)
+                m_continueTicks++;
+            else if (m_game.GameOver && IsInteractive && m_credits > 0)
+                m_endTicks = Math.Max(m_endTicks, EndDelayTicks(m_game) - 1); // nobody continued: on to the title
+            if ((m_game.Complete || m_game.GameOver) && !waitingToContinue && ++m_endTicks >= EndDelayTicks(m_game))
             {
                 ClearControllers();
                 if (m_game.GameOver)
@@ -754,6 +842,7 @@ internal sealed class Campaign : IDisposable
     {
         m_savedSeconds = 0;
         m_game = game;
+        m_continueTicks = 0;
         m_checkpoint = game.CreateCheckpoint();
         if (m_audio != null)
             m_game.PlaySound = m_audio.Play;

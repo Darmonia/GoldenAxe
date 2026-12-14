@@ -62,6 +62,10 @@ public class GamepadHubTests
     }
 
     [Test]
+    public void TheRightBumperInsertsACoin() =>
+        Assert.That(Update(new GamepadMapper(), pressed: SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER), Is.EqualTo(new[] { (Campaign.CreditKey, true) }));
+
+    [Test]
     public void JumpIsOnTheBottomFaceButtonAndTheTopOneDoesNothing()
     {
         Assert.That(Update(new GamepadMapper(), pressed: SDL_GAMEPAD_BUTTON_SOUTH), Is.EqualTo(new[] { (Key.Space, true) }));
