@@ -98,6 +98,7 @@ internal static class CrtGpu
                 ["beamMin"] = CrtShader.BeamMin, ["beamMax"] = CrtShader.BeamMax,
                 ["maskType"] = 3f, ["maskStr"] = CrtShader.MaskStrength(frame.Height), ["pitch"] = CrtShader.MaskPitch(frame.Height),
                 ["bloom"] = CrtShader.Bloom, ["vign"] = CrtShader.Vignette, ["bright"] = CrtShader.Brightness,
+                ["contrast"] = CrtShader.Contrast, ["maskDark"] = CrtShader.MaskInDark,
                 ["tint"] = CrtShader.WhitePoint
             };
             using var image = SKImage.FromBitmap(frame.Bitmap);

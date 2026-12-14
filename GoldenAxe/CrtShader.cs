@@ -27,8 +27,8 @@ namespace GoldenAxe;
 internal static class CrtShader
 {
     // Tuned by eye against a shadow-mask television; curvature is half of the first prototype's.
-    internal const float Curve = 0.055f, HorizontalSigma = 0.50f, BeamMin = 0.27f, BeamMax = 0.44f, MaskStrengthMax = 0.55f,
-        Bloom = 0.45f, Vignette = 0.40f, Brightness = 1.55f;
+    internal const float Curve = 0.055f, HorizontalSigma = 0.46f, BeamMin = 0.25f, BeamMax = 0.44f, MaskStrengthMax = 0.50f,
+        Bloom = 0.13f, Vignette = 0.40f, Brightness = 1.55f, Contrast = 0.45f, MaskInDark = 0.10f;
     internal static readonly float[] WhitePoint = [1.00f, 0.96f, 0.90f];
 
     /// <summary>Distance between phosphor stripes in output pixels: 3 at 1080p, 6 at 4K.</summary>
@@ -51,7 +51,9 @@ uniform float beamMax;    // ... for bright pixels (bright lines swell into the 
 uniform float maskType;   // 0 none, 1 aperture grille, 2 slot mask, 3 shadow mask
 uniform float maskStr;    // 0..1
 uniform float pitch;      // phosphor stripe/dot pitch in output pixels
-uniform float bloom;      // halation strength
+uniform float bloom;      // halation strength (only bright areas glow)
+uniform float contrast;   // 0..1, S-curve on the final picture
+uniform float maskDark;   // how much of the mask is left in dark areas, 0..1
 uniform float vign;       // corner darkening
 uniform float bright;     // overall gain to compensate the mask
 uniform float3 tint;      // white point
@@ -85,7 +87,7 @@ float3 phosphor(float2 px) {
         float dm = smooth2(0.62, 0.30, length(cell * float2(1.0, 1.0)));
         sel = float3(ph < 0.5 ? 1.0 : 0.0, (ph > 0.5 && ph < 1.5) ? 1.0 : 0.0, ph > 1.5 ? 1.0 : 0.0) * dm;
     }
-    return mix(float3(1.0), sel * 3.0, maskStr);
+    return sel * 3.0;
 }
 
 half4 main(float2 fc) {
@@ -125,21 +127,29 @@ half4 main(float2 fc) {
     float s1 = mix(beamMin, beamMax, sqrt(clamp(l1, 0.0, 1.0)));
     float3 beam = c0 * exp(-d0 * d0 / (2.0 * s0 * s0)) + c1 * exp(-d1 * d1 / (2.0 * s1 * s1));
 
-    // Halation: a soft glow from the neighbourhood, in linear light.
+    // Halation: only the bright parts of the picture glow, and only a little, so sprites do not get a halo.
     float2 b = floor(s);
-    float3 glow = toLin(sample(src, clamp(b, float2(0.0), srcSize - 1.0) + 0.5).rgb) * 0.12;
+    float3 glow = float3(0.0);
     for (int k = 0; k < 8; k++) {
         float a = float(k) * 0.7853982;
         float2 o = float2(cos(a), sin(a));
-        float2 n1 = clamp(b + floor(o * 3.0 + 0.5), float2(0.0), srcSize - 1.0) + 0.5;
-        float2 n2 = clamp(b + floor(o * 7.0 + 0.5), float2(0.0), srcSize - 1.0) + 0.5;
-        glow += toLin(sample(src, n1).rgb) * 0.07 + toLin(sample(src, n2).rgb) * 0.05;
+        float2 n1 = clamp(b + floor(o * 2.0 + 0.5), float2(0.0), srcSize - 1.0) + 0.5;
+        float2 n2 = clamp(b + floor(o * 5.0 + 0.5), float2(0.0), srcSize - 1.0) + 0.5;
+        float3 g1 = toLin(sample(src, n1).rgb);
+        float3 g2 = toLin(sample(src, n2).rgb);
+        glow += max(g1 - 0.30, 0.0) * 0.10 + max(g2 - 0.30, 0.0) * 0.06;
     }
 
-    float3 col = (beam + bloom * glow) * phosphor(floor(fc)) * bright * tint;
+    // The phosphor pattern shows where the beam is strong. In dark areas it all but disappears, as on a real tube.
+    float lum = dot(beam, float3(0.2126, 0.7152, 0.0722));
+    float visible = maskDark + (1.0 - maskDark) * smooth2(0.03, 0.55, lum);
+    float3 mask = mix(float3(1.0), phosphor(floor(fc)), maskStr * visible);
+    float3 col = (beam + bloom * glow) * mask * bright * tint;
     float v = 1.0 - vign * dot(p, p) * 0.5;
     col *= clamp(v, 0.0, 1.0) * edge;
-    return half4(half3(toSrgb(col)), 1.0);
+    float3 enc = toSrgb(col);
+    enc = mix(enc, enc * enc * (3.0 - 2.0 * enc), contrast);
+    return half4(half3(enc), 1.0);
 }
 """;
 }

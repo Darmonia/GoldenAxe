@@ -34,7 +34,7 @@ public class CrtShaderTests
     [Test]
     public void TheShaderDeclaresEveryUniformTheRendererFills()
     {
-        foreach (var name in new[] { "outSize", "srcSize", "curve", "hsig", "beamMin", "beamMax", "maskType", "maskStr", "pitch", "bloom", "vign", "bright", "tint" })
+        foreach (var name in new[] { "outSize", "srcSize", "curve", "hsig", "beamMin", "beamMax", "maskType", "maskStr", "pitch", "bloom", "contrast", "maskDark", "vign", "bright", "tint" })
             StringAssert.Contains($" {name};", CrtShader.Source);
         StringAssert.Contains("in shader src;", CrtShader.Source);
         StringAssert.Contains("half4 main(float2 fc)", CrtShader.Source);
