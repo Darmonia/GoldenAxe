@@ -422,6 +422,29 @@ public class LateJoinTests
     }
 
     [Test]
+    public void LogSkipsGameplayKeysButKeepsStartAndMenus()
+    {
+        StartSoloGame();
+        Assert.That(Paused, Is.False);
+        var before = File.ReadAllLines(TraceSetup.LogFile).Length;
+        for (var i = 0; i < 20; i++)
+        {
+            Tap(PadA, Key.Right);
+            Tap(PadA, Key.LeftCtrl);
+            Tap(PadA, Key.Space);
+        }
+        var gameplay = File.ReadAllLines(TraceSetup.LogFile).Skip(before).ToArray();
+        Assert.That(gameplay.Where(l => l.Contains($"down device={PadA} key=")), Is.Empty, "Gameplay keys must not flood the log.");
+
+        Tap(PadA, Key.P);
+        Assert.That(Paused, Is.True);
+        Tap(PadA, Key.Right);
+        var menu = File.ReadAllLines(TraceSetup.LogFile).Skip(before).ToArray();
+        Assert.That(menu.Any(l => l.Contains($"down device={PadA} key=P ")), Is.True, "Start is always logged.");
+        Assert.That(menu.Any(l => l.Contains($"down device={PadA} key=Right ")), Is.True, "Keys on the pause screen are logged.");
+    }
+
+    [Test]
     public void LateJoinIsLoggedWithTheReasonForEachDecision()
     {
         StartSoloGame();

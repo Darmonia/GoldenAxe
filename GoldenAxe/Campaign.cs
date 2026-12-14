@@ -159,7 +159,8 @@ internal sealed class Campaign : IDisposable
         }
         // A press with no release in between means a release was lost. Joining must still work then.
         var repeated = !keys.Add(key);
-        if (InputTrace.Enabled)
+        // Gameplay keys are not logged (they would flood the file); menus, Start, Escape and the function keys are.
+        if (InputTrace.Enabled && (key is Key.P or Key.Escape or Key.F3 or Key.F5 or Key.F9 || m_selection != null || m_joinSelection != null || m_pause.Paused))
             InputTrace.Write($"down device={device} key={key} repeated={repeated} coop={m_coop} selecting={m_selection != null} interactive={IsInteractive} paused={m_pause.Paused} soloPlay={InSoloPlay} starter={m_starterDevice?.ToString() ?? "none"}");
         // F3 shows what the game sees of the gamepads. It never reaches the game itself.
         if (key == Key.F3)
