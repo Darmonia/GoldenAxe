@@ -11,6 +11,7 @@ using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using SkiaSharp;
 
 namespace GoldenAxe;
 
@@ -22,6 +23,7 @@ internal sealed class CrtDisplay : Control, IDisposable
     private CrtMask m_mask;
     private Rect m_picture;
     private bool m_crt = true;
+    private CrtFrame m_gpuFrame;
 
     internal CrtDisplay() => RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.None);
 
@@ -38,7 +40,11 @@ internal sealed class CrtDisplay : Control, IDisposable
         var w = Math.Max(1, (int)Math.Round(ArcadeData.Width * scale));
         var h = Math.Max(1, (int)Math.Round(ArcadeData.Height * scale));
         m_picture = new Rect(((width - w) / 2) / dpi, ((height - h) / 2) / dpi, w / dpi, h / dpi);
-        var filtered = m_crt && scale > 2;
+        var wanted = m_crt && scale > 2;
+        // The television shader is used whenever a GPU is there; otherwise the software filter below draws the picture.
+        m_gpuFrame?.Dispose();
+        m_gpuFrame = wanted && !CrtGpu.Unavailable ? new CrtFrame(frame, w, h) : null;
+        var filtered = wanted && !CrtGpu.Working;
         var pixels = filtered ? new PixelSize(w, h) : new PixelSize(ArcadeData.Width, ArcadeData.Height);
         if (m_bitmap?.PixelSize != pixels)
         {
@@ -61,9 +67,15 @@ internal sealed class CrtDisplay : Control, IDisposable
     {
         if (m_bitmap != null)
             context.DrawImage(m_bitmap, m_picture);
+        if (m_gpuFrame != null)
+            context.Custom(new CrtDrawOperation(m_gpuFrame, m_picture));
     }
 
-    public void Dispose() => m_bitmap?.Dispose();
+    public void Dispose()
+    {
+        m_gpuFrame?.Dispose();
+        m_bitmap?.Dispose();
+    }
 }
 
 /// <summary>Caches source pixel boundaries and brightness curves for one viewport size.</summary>
