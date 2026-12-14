@@ -8,7 +8,7 @@ using DTC.Core;
 
 namespace GoldenAxe;
 
-/// <summary>Turns the three arcade figures on the skull's outstretched hand.</summary>
+/// <summary>Turns the arcade figures on the left hand and selects difficulty above the right.</summary>
 internal sealed class HeroSelection
 {
     private const int ConfirmHoldTicks = 45;
@@ -18,27 +18,35 @@ internal sealed class HeroSelection
     private readonly byte[][] m_pens;
     private readonly bool m_demo;
     private readonly int m_excluded;
-    private int m_target, m_previousDirection, m_age;
+    private int m_target, m_previousDirection, m_previousVertical, m_age;
     private double m_position;
     private readonly Action<ArcadeSound, float> m_playSound;
+    private readonly Action<ArcadeSound, float> m_playNavigationSound;
     private int m_confirmTicks, m_fadeTicks;
 
     internal float Brightness => 1f - m_fadeTicks / (float)FadeTicks;
+    private readonly byte m_gold, m_ink, m_shadow;
+    internal Difficulty Difficulty { get; private set; }
     internal int Hero => (m_target % 3 + 3) % 3;
     internal Rgb[] Palette => m_skull.Palette;
 
-    /// <param name="excluded">A hero already taken by the other player, or -1. It cannot be chosen.</param>
-    internal static HeroSelection Load(ArcadeData data, int hero, bool demo, Action<ArcadeSound, float> playSound = null, int excluded = -1)
+    /// <param name="excluded">A hero already taken by the other player, or -1. It cannot be chosen, and the
+    /// difficulty (chosen by player one) cannot be changed on this screen.</param>
+    internal static HeroSelection Load(ArcadeData data, int hero, bool demo, Action<ArcadeSound, float> playSound = null,
+        Difficulty difficulty = Difficulty.Arcade, Action<ArcadeSound, float> playNavigationSound = null, int excluded = -1)
     {
         var skull = ArcadeTitleCard.Load("select.png", 256);
-        return skull == null ? null : new HeroSelection(data, skull, Math.Clamp(hero, 0, 2), demo, playSound, excluded);
+        return skull == null ? null : new HeroSelection(data, skull, Math.Clamp(hero, 0, 2), demo, playSound, difficulty, playNavigationSound, excluded);
     }
 
-    private HeroSelection(ArcadeData data, ArcadeTitleCard skull, int hero, bool demo, Action<ArcadeSound, float> playSound, int excluded)
+    private HeroSelection(ArcadeData data, ArcadeTitleCard skull, int hero, bool demo, Action<ArcadeSound, float> playSound, Difficulty difficulty,
+        Action<ArcadeSound, float> playNavigationSound, int excluded)
     {
         m_excluded = excluded;
+        Difficulty = difficulty;
         m_data = data;
         m_playSound = playSound;
+        m_playNavigationSound = playNavigationSound ?? playSound;
         m_skull = skull;
         m_demo = demo;
         m_target = demo ? (hero + 1) % 3 : hero;
@@ -52,6 +60,9 @@ internal sealed class HeroSelection
             Palette[count] = color;
             return checked((byte)count++);
         }
+        m_gold = Pen(new Rgb(255, 222, 115));
+        m_ink = Pen(new Rgb(214, 198, 156));
+        m_shadow = Pen(new Rgb(49, 33, 0));
         m_pens = HeroDefinition.All.Select(h => data.SpriteColors[h.Palette]
             .Select(c => Pen(new Rgb((byte)(c >> 16), (byte)(c >> 8), (byte)c))).ToArray()).ToArray();
     }
@@ -71,6 +82,16 @@ internal sealed class HeroSelection
                     m_target -= direction;
             }
             m_previousDirection = direction;
+            if (!m_demo && m_excluded < 0 && input.Z != 0 && input.Z != m_previousVertical)
+            {
+                var next = (Difficulty)Math.Clamp((int)Difficulty + input.Z, 0, 2);
+                if (next != Difficulty)
+                {
+                    Difficulty = next;
+                    m_playNavigationSound?.Invoke(ArcadeSound.Swing, 0.5f);
+                }
+            }
+            m_previousVertical = input.Z;
             if (input.AdvanceDialogue && Hero != m_excluded || m_demo && m_age >= 146)
             {
                 // The set-6 sound latch receives these commands on consecutive frames.
@@ -126,6 +147,34 @@ internal sealed class HeroSelection
                 }
             }
             screen.EndTranslucentSprite();
+        }
+        if (!m_demo)
+        {
+            Text(screen, "DIFFICULTY", 200, 83, m_ink);
+            string[] labels = ["EASY", "ARCADE", "HARD"];
+            for (var row = 0; row < labels.Length; row++)
+            {
+                var selected = row == (int)Difficulty;
+                Text(screen, labels[row], 240 - labels[row].Length * 4, 108 + row * 22, selected ? m_gold : m_ink);
+                if (selected)
+                    Text(screen, ">", 200, 108 + row * 22, m_gold);
+            }
+            Text(screen, "LEFT/RIGHT", 32, 212, m_ink);
+            Text(screen, "UP/DOWN", 212, 212, m_ink);
+        }
+    }
+
+    private void Text(PixelScreenData screen, string text, int left, int top, byte color)
+    {
+        // Use the arcade's original tile font for the labels and selection arrow.
+        for (var letter = 0; letter < text.Length; letter++)
+        for (var y = 0; y < 8; y++)
+        for (var x = 0; x < 8; x++)
+        {
+            var code = text[letter];
+            var pen = m_data.TilePens[(code / 128 * 8 + y) * m_data.TileStride + code % 128 * 8 + x];
+            if (pen != 0)
+                screen.SetPixel(left + letter * 8 + x, top + y, pen == 2 ? m_shadow : color);
         }
     }
 }

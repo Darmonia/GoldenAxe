@@ -23,7 +23,7 @@ namespace GoldenAxe;
 internal sealed class Game
 {
     private const int FoodHealing = 16;
-    internal const int HealthSlots = 4;
+    internal const int HealthSlots = 3;
     internal const int HealthPerSlot = 12;
     internal const int MaxHeroHealth = HealthSlots * HealthPerSlot;
     internal const int StartingLives = 2;
@@ -56,7 +56,6 @@ internal sealed class Game
     private const int BargeSpeed = 4;
     private const int HeroBargeTravelTicks = 23;
     internal const int HeroBargeDistance = HeroBargeTravelTicks * BargeSpeed;
-    private const int KnockdownTicks = 36;
     private const int EnemyKnockdownVariation = 2;
     internal readonly record struct DustPuff(double X, double Z, double Y, double Spread, int Tick, bool Heavy, bool Running = false);
     internal readonly record struct LightningMark(double X, double Z, double Y, int Facing, int Tick);
@@ -233,8 +232,17 @@ internal sealed class Game
         m_data.Spawns.Skip(m_spawnIndex).TakeWhile(s => s.Trigger <= Math.Min(Progress + 64, m_data.Stops[m_stopIndex]))
             .Any(s => s.IsEnemy));
 
-    public Game(ArcadeData data, int character = 0, Random random = null, bool startInCamp = false, bool playOpening = false, int? partner = null)
+    internal Difficulty Difficulty { get; }
+    internal int HeroHealthSlots => Difficulty == Difficulty.Easy ? 4 : HealthSlots;
+    internal int HeroHealthLimit => HeroHealthSlots * HealthPerSlot;
+
+    /// <summary>The health a hero starts an area with at this difficulty.</summary>
+    internal static int HealthLimitFor(Difficulty difficulty) => (difficulty == Difficulty.Easy ? 4 : HealthSlots) * HealthPerSlot;
+
+    public Game(ArcadeData data, int character = 0, Random random = null, bool startInCamp = false, bool playOpening = false, int? partner = null,
+        Difficulty difficulty = Difficulty.Arcade)
     {
+        Difficulty = difficulty;
         m_data = data;
         m_random = random ?? Random.Shared;
         m_players.Add(new Player(0, HeroDefinition.All[Math.Clamp(character, 0, 2)]));
@@ -245,7 +253,7 @@ internal sealed class Game
         foreach (var player in m_players)
         {
             // Side by side in the opening shot, the second hero slightly behind and nearer the camera.
-            var hero = Add(ActorKind.Hero, player.Character.Moves, player.Character.Palette, MaxHeroHealth,
+            var hero = Add(ActorKind.Hero, player.Character.Moves, player.Character.Palette, HeroHealthLimit,
                 4096 - CameraX + 60 - 22 * player.Index, 4240 + 14 * player.Index);
             hero.Player = player;
             player.Hero = hero;
@@ -276,7 +284,7 @@ internal sealed class Game
     }
 
     /// <summary>What a second player carries when joining: full health, all lives, one potion.</summary>
-    internal static PlayerCheckpoint NewPartnerCheckpoint(int hero) => new(hero, MaxHeroHealth, StartingLives, 1);
+    internal static PlayerCheckpoint NewPartnerCheckpoint(int hero, Difficulty difficulty = Difficulty.Arcade) => new(hero, HealthLimitFor(difficulty), StartingLives, 1);
 
     /// <summary>
     /// Null when a second player may enter this game right now; otherwise a short reason why not.
@@ -303,7 +311,7 @@ internal sealed class Game
         if (hero == Array.IndexOf(HeroDefinition.All, Character))
             throw new ArgumentException("That hero is already taken by player one.", nameof(hero));
         var player = new Player(1, HeroDefinition.All[Math.Clamp(hero, 0, 2)]);
-        var body = Add(ActorKind.Hero, player.Character.Moves, player.Character.Palette, MaxHeroHealth, Progress + 70 + 24, 0);
+        var body = Add(ActorKind.Hero, player.Character.Moves, player.Character.Palette, HeroHealthLimit, Progress + 70 + 24, 0);
         body.Player = player;
         player.Hero = body;
         body.Facing = 1;
@@ -318,7 +326,7 @@ internal sealed class Game
 
     /// <summary>Captures what the player carries into an area. Take it as the area starts.</summary>
     internal AreaCheckpoint CreateCheckpoint() =>
-        new(AreaIndex, Array.IndexOf(HeroDefinition.All, Character), Hero.Health, Lives, Potions)
+        new(AreaIndex, Array.IndexOf(HeroDefinition.All, Character), Hero.Health, Lives, Potions, Difficulty)
         {
             Partner = m_players.Count > 1 ? new PlayerCheckpoint(Array.IndexOf(HeroDefinition.All, m_players[1].Character),
                 m_players[1].Hero.Health, m_players[1].Lives, m_players[1].Potions) : null
@@ -327,7 +335,8 @@ internal sealed class Game
     internal static Game StartFrom(AreaCheckpoint checkpoint, ArcadeData area, Random random = null)
     {
         var partner = checkpoint.Partner;
-        var game = new Game(area, checkpoint.Hero, random, playOpening: checkpoint.Health > 0 || partner?.Health > 0, partner: partner?.Hero);
+        var game = new Game(area, checkpoint.Hero, random, playOpening: checkpoint.Health > 0 || partner?.Health > 0, partner: partner?.Hero,
+            difficulty: checkpoint.Difficulty);
         game.Hero.Health = checkpoint.Health;
         game.Lives = checkpoint.Lives;
         game.Potions = checkpoint.Potions;
@@ -352,7 +361,7 @@ internal sealed class Game
         var bedsidePotions = 0;
         foreach (var player in m_players)
         {
-            var bedside = player.Potions <= 1 ? player.Potions : m_random.Next(1, Math.Min(3, player.Potions) + 1);
+            var bedside = Difficulty == Difficulty.Easy ? 0 : player.Potions <= 1 ? player.Potions : m_random.Next(1, Math.Min(3, player.Potions) + 1);
             player.Potions -= bedside;
             bedsidePotions += bedside;
         }
@@ -384,6 +393,13 @@ internal sealed class Game
     internal Fighter Add(ActorKind kind, Moves moves, int palette, int hp, double x, double z, int spawnParameter = 0)
     {
         var actor = new Fighter(++m_nextId, m_data, kind, moves, palette, hp) { X = x, Z = z, SpawnParameter = spawnParameter, Facing = -1, Cooldown = 35 + m_nextId * 13 % 45 };
+        if (actor.IsEnemy)
+            actor.Health = Difficulty switch
+            {
+                Difficulty.Easy => Math.Max(1, (hp * 3 + 3) / 4),
+                Difficulty.Hard => Math.Max(1, (hp * 5 + 3) / 4),
+                _ => hp
+            };
         actor.Y = Ground(x, z);
         Actors.Add(actor);
         return actor;
@@ -1518,7 +1534,8 @@ internal sealed class Game
                     UpdateThrow(actor);
                 return;
             case FighterState.Hurt:
-                actor.Animation.Tick();
+                if (actor.Moves.FollowUpHurt == 0 || actor.StateTicks > 1)
+                    actor.Animation.Tick();
                 if (actor.StateTicks >= actor.HurtDuration)
                     actor.SetState(FighterState.Idle, actor.Moves.Idle);
                 return;
@@ -1538,6 +1555,12 @@ internal sealed class Game
                 var thrownByKnight = actor.Player != null && actor.Animation.Address == actor.Player.Character.ThrownByKnight;
                 if (thrownByKnight)
                     actor.Animation.Tick();
+                else if (actor.CombatKnockback)
+                {
+                    // Impact already moves the victim on tick one. Count the first pose from there.
+                    if (actor.StateTicks > 1 && actor.Animation.Current.Duration != 255)
+                        actor.Animation.Tick();
+                }
                 else if (actor.StateTicks % 8 == 0)
                     actor.Animation.Seek(Math.Min(actor.Animation.Index + 1, actor.Animation.Steps.Length - 2));
                 var knockdownFloor = Ground(actor.X, actor.Z);
@@ -1549,12 +1572,18 @@ internal sealed class Game
                         EmitSound(actor.Health == 0 ? DeathVoice(actor) : ArcadeSound.CrushingBlow, actor);
                     }
                     actor.Y = knockdownFloor;
-                    actor.Animation.Seek(actor.Animation.Steps.Length - 1);
+                    if (!actor.CombatKnockback)
+                        actor.Animation.Seek(actor.Animation.Steps.Length - 1);
                     LandKnockdown(actor);
                 }
                 return;
             case FighterState.Down:
-                if (actor.StateTicks >= KnockdownTicks + (actor.Health > 0 ? actor.KnockdownVariation : 0))
+                if (actor.StateTicks == 2 && actor.IsEnemy && actor.Animation.Address == actor.Moves.Collapse)
+                {
+                    actor.Animation.Play(actor.Moves.GetUp);
+                    actor.Animation.Seek(1);
+                }
+                if (actor.StateTicks >= actor.DownTicks)
                 {
                     if (actor.Health <= 0)
                         Die(actor);
@@ -1567,12 +1596,10 @@ internal sealed class Game
                 }
                 return;
             case FighterState.GettingUp:
-                // Hero recovery runs from sitting up (last step) to crouching (step zero), then stands.
-                // Stop before the script loops back through its flat-on-back hold.
-                if (actor.Kind == ActorKind.Hero ? actor.Animation.Index != 0 :
-                    !actor.IsEnemy || actor.Animation.Index < actor.Animation.Steps.Length - 1)
+                // Enemies wrap through step zero. The hero holds that crouch until standing.
+                if (actor.Player == null || actor.Animation.Index != 0)
                     actor.Animation.Tick();
-                if (actor.StateTicks >= 24)
+                if (actor.StateTicks >= actor.GetUpDuration)
                 {
                     actor.Invulnerable = actor.Player != null ? 70 : 20;
                     if (actor.Kind == ActorKind.Knight)
@@ -1614,7 +1641,7 @@ internal sealed class Game
                         return;
                     }
                     player.Lives--;
-                    actor.Health = MaxHeroHealth;
+                    actor.Health = HeroHealthLimit;
                     actor.Vx = actor.Vy = 0;
                     actor.Facing = 1;
                     actor.X = Progress + 70 + 24 * player.Index;
@@ -1626,6 +1653,8 @@ internal sealed class Game
                 }
                 return;
             case FighterState.Attacking:
+                if (actor.Kind == ActorKind.Chicken && actor.Rider != null && actor.StateTicks == 1)
+                    EmitSound(ArcadeSound.ChickenSwipe, actor);
                 if (actor.Player != null && actor.Animation.Address == actor.Player.Character.Back && actor.Animation.Index == 1 && actor.Animation.StepTicks == 0)
                     EmitSound(ArcadeSound.BackAttack, actor);
                 if (actor.Kind == ActorKind.DeathAdder && actor.Animation.Address == Moves.DeathAdderCast)
@@ -1687,6 +1716,10 @@ internal sealed class Game
                     ResolveAttack(actor);
                 if (attackFinished)
                 {
+                    // The tail swipe already displays its final pose mirrored. Keep that
+                    // direction when the idle script takes over, without flipping it twice.
+                    if (actor.Kind == ActorKind.Chicken && actor.Rider?.Player != null)
+                        actor.Rider.Facing = actor.Facing = -actor.Facing;
                     actor.ComboTimer = 40;
                     actor.Combo = actor.Connected && actor.Kind is not (ActorKind.BadBrother or ActorKind.Knight)
                         ? (actor.Combo + 1) % actor.Moves.Attacks.Length : 0;
@@ -1883,7 +1916,8 @@ internal sealed class Game
             if (actor.Kind == ActorKind.Knight && distance >= 52)
                 swing = 1;
             actor.SetState(FighterState.Attacking, actor.Moves.Attacks[swing], true);
-            if (actor.Kind == ActorKind.Knight)
+            // The mounted swipe opens on frame 196, skipping the idle setup pose.
+            if (actor.Kind == ActorKind.Knight || actor.Kind == ActorKind.Chicken && actor.Rider?.Player != null)
                 actor.Animation.Seek(1);
             return;
         }
@@ -2335,7 +2369,7 @@ internal sealed class Game
         if (Ground(actor.X, actor.Z) < 5248 || Project(actor.X, actor.Z, actor.Y).Y <= ArcadeData.Height + 40)
             return false;
         if (actor.Player != null || actor.Rider?.Player != null)
-            EmitSound(ArcadeSound.PitScream, actor);
+            EmitSound(ArcadeSound.Land, actor);
         Damage(actor, actor.Health);
         if (actor.Rider is { } rider)
         {
@@ -2515,10 +2549,21 @@ internal sealed class Game
         if (knock || target.Health == 0 || target.Hits >= 3)
         {
             target.Hits = 0;
-            target.Vx = -target.Facing * 2.5;
-            target.Vy = -4.5;
-            target.Y -= 1;
-            target.SetState(FighterState.Flying, target.Moves.Fly);
+            if (target.IsEnemy)
+            {
+                // Heninger travels half as far. Knights follow a lower, 23-step arc.
+                target.Vx = -target.Facing * (target.Kind == ActorKind.Heninger ? 1.5 : 3);
+                target.Vy = target.Kind == ActorKind.Knight ? -2.75 : -3.75;
+                target.SetState(FighterState.Flying, target.Moves.Collapse);
+                target.CombatKnockback = true;
+            }
+            else
+            {
+                target.Vx = -target.Facing * 2.5;
+                target.Vy = -4.5;
+                target.Y -= 1;
+                target.SetState(FighterState.Flying, target.Moves.Fly);
+            }
             target.Animation.Seek(1);
         }
         else
@@ -2580,11 +2625,19 @@ internal sealed class Game
             ? ArcadeSound.HeavyLand : ArcadeSound.Land, actor);
         if (actor.IsEnemy || actor.Kind == ActorKind.Hero)
         {
+            actor.DownTicks = Fighter.DefaultDownTicks;
             if (actor.IsEnemy && actor.Health > 0)
-                actor.KnockdownVariation = m_random.Next(-EnemyKnockdownVariation, EnemyKnockdownVariation + 1);
-            actor.SetState(FighterState.Down, actor.Moves.GetUp);
-            // Recovery scripts hold their grounded back pose in the second frame.
-            actor.Animation.Seek(1);
+                actor.DownTicks = actor.CombatKnockback
+                    ? 2 + m_data.Animations[actor.Moves.GetUp][1].Duration
+                    : actor.DownTicks + m_random.Next(-EnemyKnockdownVariation, EnemyKnockdownVariation + 1);
+            // Hold the impact pose for two ticks before settling flat on the ground.
+            if (actor.CombatKnockback)
+                actor.SetState(FighterState.Down);
+            else
+            {
+                actor.SetState(FighterState.Down, actor.Moves.GetUp);
+                actor.Animation.Seek(1);
+            }
         }
         else
             actor.SetState(FighterState.Down);
@@ -2841,7 +2894,7 @@ internal sealed class Game
             if (collector != null)
             {
                 if (actor.Kind == ActorKind.Food)
-                    collector.Hero.Health = Math.Min(MaxHeroHealth, collector.Hero.Health + FoodHealing);
+                    collector.Hero.Health = Math.Min(HeroHealthLimit, collector.Hero.Health + FoodHealing);
                 else
                 {
                     var point = ProjectView(actor.X, actor.Z, actor.Y);

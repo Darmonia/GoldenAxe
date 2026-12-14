@@ -48,7 +48,9 @@ internal sealed class ArcadeAudio : IDisposable
 
     private static string Clip(int command) => Path.Combine(ArcadeData.AssetDirectory, "audio", $"s{command:x2}.mp3");
 
-    public void Play(ArcadeSound command, float pan)
+    public void Play(ArcadeSound command, float pan) => Play(command, pan, 1f);
+
+    internal void Play(ArcadeSound command, float pan, float volume)
     {
         lock (m_lock)
         {
@@ -58,12 +60,11 @@ internal sealed class ArcadeAudio : IDisposable
             {
                 sound = Raylib.LoadSound(Clip((int)command));
                 m_effects.Add(command, sound);
-                if (Raylib.IsSoundValid(sound))
-                    Raylib.SetSoundVolume(sound, EffectVolume);
             }
             if (Raylib.IsSoundValid(sound))
             {
                 // Raylib 5.5 takes the left-channel weight. Our pan increases to screen right.
+                Raylib.SetSoundVolume(sound, EffectVolume * Math.Clamp(volume, 0, 1));
                 Raylib.SetSoundPan(sound, 1 - pan);
                 Raylib.PlaySound(sound);
             }

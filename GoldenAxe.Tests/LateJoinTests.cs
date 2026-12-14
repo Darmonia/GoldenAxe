@@ -421,6 +421,19 @@ public class LateJoinTests
         Assert.That(Field<int?>("m_pendingPartner"), Is.Null);
     }
 
+    [TestCase(0, 48)]
+    [TestCase(1, 36)]
+    [TestCase(2, 36)]
+    public void ALatePlayerEntersWithTheGamesDifficultyHealth(int level, int health)
+    {
+        var data = new ArcadeData(ArcadeData.AssetDirectory, 0);
+        var game = new Game(data, 0, new Random(3), difficulty: (Difficulty)level);
+        var partner = game.AddPartner(2);
+        Assert.That(partner.Hero.Health, Is.EqualTo(health));
+        Assert.That(game.CreateCheckpoint().Partner, Is.EqualTo(Game.NewPartnerCheckpoint(2, (Difficulty)level)));
+        Assert.That(game.CreateCheckpoint().IsValid, Is.True);
+    }
+
     [Test]
     public void LogSkipsGameplayKeysButKeepsStartAndMenus()
     {

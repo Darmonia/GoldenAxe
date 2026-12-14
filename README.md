@@ -50,7 +50,7 @@ Only use these steps for a copy you downloaded directly from [this project's Git
 
 If macOS says the app **will damage your computer** or that it **is damaged**, don't override the warning. See [Apple's guide to opening apps safely](https://support.apple.com/en-gb/102445).
 
-Press a key or the left face button on a connected gamepad to start. At the skull, move left or right to rotate the heroes, then press Attack to choose.
+Press a key or the left face button on a connected gamepad to start. At the skull, move left or right to rotate the heroes and up or down to choose Easy, Arcade, or Hard, then press Attack to confirm both. Arcade is the default. Easy gives four health bars, reduces enemy health by 25%, and prevents camp thieves from stealing your potions. Arcade and Hard give three health bars. Hard increases enemy health by 25%. Difficulty is included in saved games.
 
 | Action | Keyboard | Gamepad |
 | --- | --- | --- |
@@ -60,11 +60,14 @@ Press a key or the left face button on a connected gamepad to start. At the skul
 | Jump | Space or D | Top face button (Y / △) |
 | Cast magic | Tab or A | Right face button (B / ○) |
 | Dismount | Shift + Space or Shift + D | Left shoulder + Jump |
+| Toggle between CRT and Original | F2 (Fn + F2 on some Macs) | — |
 | Toggle fullscreen | Alt + Enter (Windows/Linux), Command + Return (Mac) | — |
 | Pause or resume | P | Start / Options |
 | Save the start of the current area | F5 | — |
 | Load the saved area | F9 | — |
 | Return from hero selection to the title | Esc | Back / View / Create |
+
+CRT is on by default and softens horizontal pixel transitions while adding scanlines and subtle RGB phosphor stripes. Original shows the unfiltered pixels. The effect fades out at small window sizes to avoid banding.
 
 Leave the title screen idle for 15 seconds to watch a hero play. Press Attack during autoplay to return to the title. Launch with `--mute` for quiet play.
 
@@ -76,7 +79,7 @@ Two people can play together on one screen, each with their own hero, health, li
 
 1. Player 1 starts the game from the title screen with a key or a gamepad button, as usual. That device is now player 1.
 2. While the skull is showing, player 2 presses **P** (keyboard) or **Start / Options** (gamepad) on a *different* device. The top of the screen changes to "PLAYER 1".
-3. Player 1 chooses a hero with Attack. The skull turns again for player 2, who picks one of the other two heroes.
+3. Player 1 chooses a hero with Attack. The skull turns again for player 2, who picks one of the other two heroes. Player 1 also sets the difficulty (up/down) for both players; player 2's screen shows it but cannot change it.
 
 Any mix works: two gamepads, or one keyboard and one gamepad. Each device only controls its own hero, with the same controls as in the table above. A single keyboard cannot be shared by two players. Joining works even if player 1 is still holding Start.
 
@@ -100,7 +103,7 @@ What changes when two people play:
 - A hero who runs out of lives stays out, and the other keeps playing. The game ends when both are out.
 - In camp, both heroes sleep by the fire.
 - If a gamepad is unplugged, the game pauses and shows which player is missing. Plug the pad back in, or press a button on any other device that is not already playing, to carry on.
-- F5 / F9 save and load both players. A two-player save is a new format that earlier versions of the game ignore; one-player saves are unchanged.
+- F5 / F9 save and load both players, and the difficulty. A two-player save is a new format that earlier versions of the game ignore; one-player saves are unchanged.
 
 Solo play is unchanged: with only one player, every keyboard and gamepad still controls the same hero.
 

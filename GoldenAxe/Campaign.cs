@@ -61,6 +61,7 @@ internal sealed class Campaign : IDisposable
     private AnimatedTitle m_animatedTitle;
     private double? m_titleSeconds;
     private HeroSelection m_selection;
+    private Difficulty m_difficulty = Difficulty.Arcade;
     private bool m_fadeInTitle;
     private IArcadeMap m_map;
     private double m_mapSeconds;
@@ -288,7 +289,8 @@ internal sealed class Campaign : IDisposable
         if (m_game.JoinBlocker is { } blocker)
             return RejectLateJoin(blocker);
         var first = Array.IndexOf(HeroDefinition.All, m_game.Character);
-        var selection = HeroSelection.Load(m_data, (first + 1) % 3, demo: false, m_game.PlaySound, excluded: first);
+        var selection = HeroSelection.Load(m_data, (first + 1) % 3, demo: false, m_game.PlaySound, m_game.Difficulty,
+            (sound, pan) => m_audio?.Play(sound, pan, 0.5f), excluded: first);
         if (selection == null)
             return RejectLateJoin("NO HERO SCREEN");
         m_joinSelection = selection;
@@ -353,7 +355,7 @@ internal sealed class Campaign : IDisposable
         else
             m_game.AddPartner(hero);
         // A save or retry from now on keeps both players.
-        m_checkpoint = m_checkpoint with { Partner = Game.NewPartnerCheckpoint(hero) };
+        m_checkpoint = m_checkpoint with { Partner = Game.NewPartnerCheckpoint(hero, m_game.Difficulty) };
         ClearControllers();
         m_accumulator = 0;
         ShowNotice(m_game.IsCamp ? "PLAYER 2 JOINS NEXT STAGE" : "PLAYER 2 JOINED");
@@ -532,19 +534,23 @@ internal sealed class Campaign : IDisposable
                     int hero = m_selection.Hero;
                     if (IsInteractive && m_selectingSlot == 0)
                         HeroPreference.Selected = hero;
+                    if (m_selectingSlot == 0)
+                        m_difficulty = m_selection.Difficulty;
                     if (m_coop && m_selectingSlot == 0)
                     {
-                        // Player one has chosen. Turn the skull for player two, who cannot pick the same hero.
+                        // Player one has chosen. Turn the skull for player two, who cannot pick the same hero
+                        // (or change the difficulty player one picked).
                         m_firstHero = hero;
                         m_selectingSlot = 1;
-                        m_selection = HeroSelection.Load(m_data, (hero + 1) % 3, demo: false, m_game.PlaySound, excluded: hero);
+                        m_selection = HeroSelection.Load(m_data, (hero + 1) % 3, demo: false, m_game.PlaySound, m_difficulty,
+                            (sound, pan) => m_audio?.Play(sound, pan, 0.5f), excluded: hero);
                         m_keyboard.Clear();
                         m_partnerKeyboard.Clear();
                         continue;
                     }
                     if (m_coop)
                         StartGame(m_firstHero, hero);
-                    else if (m_game.Character != HeroDefinition.All[hero] || m_game.IsCoop)
+                    else if (m_game.Character != HeroDefinition.All[hero] || m_game.IsCoop || m_game.Difficulty != m_difficulty)
                         StartGame(hero);
                     m_selection = null;
                     m_keyboard.Clear();
@@ -619,8 +625,7 @@ internal sealed class Campaign : IDisposable
             var brightness = m_fadeInTitle ? Math.Min(1, tick / (double)IntroFadeTicks) : 1;
             if (m_animatedTitle != null)
             {
-                m_animatedTitle.Draw(pixels, m_animatedTitle.Palette, tick, TitleIdleSeconds * 60);
-                ArcadeTitleCard.ApplyBrightness(pixels, brightness);
+                m_animatedTitle.Draw(pixels, m_animatedTitle.Palette, tick, TitleIdleSeconds * 60, brightness);
             }
             else
                 m_title.Draw(pixels, m_title.Palette, brightness);
@@ -734,14 +739,15 @@ internal sealed class Campaign : IDisposable
     {
         m_titleSeconds = null;
         m_controller = demo ? new CodedController() : null;
-        m_selection = HeroSelection.Load(m_data, HeroPreference.Selected, demo, m_game.PlaySound);
+        m_selection = HeroSelection.Load(m_data, HeroPreference.Selected, demo, m_game.PlaySound, demo ? Difficulty.Arcade : m_difficulty,
+            (sound, pan) => m_audio?.Play(sound, pan, 0.5f));
         ClearControllers();
     }
 
     private void StartGame(int hero, int? partner = null)
     {
         m_album = new VictoryAlbum();
-        BeginArea(new Game(m_data, hero, playOpening: true, partner: partner));
+        BeginArea(new Game(m_data, hero, playOpening: true, partner: partner, difficulty: m_difficulty));
     }
 
     private void BeginArea(Game game)

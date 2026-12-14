@@ -218,16 +218,16 @@ public class CoopGameTests
         game.Players[0].Hero.Health = 30;
         game.Players[0].Lives = 1;
         game.Players[0].Potions = 2;
-        game.Players[1].Hero.Health = 40;
+        game.Players[1].Hero.Health = 33;
         game.Players[1].Lives = 0;
         game.Players[1].Potions = 3;
         var checkpoint = game.CreateCheckpoint();
-        Assert.That(checkpoint.Partner, Is.EqualTo(new PlayerCheckpoint(0, 40, 0, 3)));
+        Assert.That(checkpoint.Partner, Is.EqualTo(new PlayerCheckpoint(0, 33, 0, 3)));
         Assert.That(checkpoint.IsValid, Is.True);
 
         var restored = Game.StartFrom(checkpoint, m_areas[1]);
         Assert.That(restored.Players, Has.Count.EqualTo(2));
-        Assert.That(restored.Players.Select(p => p.Hero.Health), Is.EqualTo(new[] { 30, 40 }));
+        Assert.That(restored.Players.Select(p => p.Hero.Health), Is.EqualTo(new[] { 30, 33 }));
         Assert.That(restored.Players.Select(p => p.Lives), Is.EqualTo(new[] { 1, 0 }));
         Assert.That(restored.Players.Select(p => p.Potions), Is.EqualTo(new[] { 2, 3 }));
         Assert.That(restored.Players.Select(p => p.Character), Is.EqualTo(new[] { HeroDefinition.All[1], HeroDefinition.All[0] }));
@@ -237,7 +237,7 @@ public class CoopGameTests
     public void SoloCheckpointHasNoPartnerAndTwoIdenticalHeroesAreInvalid()
     {
         Assert.That(new Game(m_areas[0]).CreateCheckpoint().Partner, Is.Null);
-        var duplicate = new AreaCheckpoint(0, 1, 48, 2, 1) { Partner = new PlayerCheckpoint(1, 48, 2, 1) };
+        var duplicate = new AreaCheckpoint(0, 1, Game.MaxHeroHealth, 2, 1) { Partner = new PlayerCheckpoint(1, Game.MaxHeroHealth, 2, 1) };
         Assert.That(duplicate.IsValid, Is.False);
     }
 
@@ -300,5 +300,35 @@ public class CoopGameTests
         var pixels = new PixelScreenData(ArcadeData.Width, ArcadeData.Height, m_areas[0].Palette);
         var renderer = new ArcadeRenderer(m_areas[0]);
         Assert.DoesNotThrow(() => renderer.Draw(pixels, game, effectOpacity: 255));
+    }
+
+    [TestCase(0, 48)]
+    [TestCase(1, 36)]
+    [TestCase(2, 36)]
+    public void BothHeroesStartWithTheDifficultysHealthAndKeepItThroughACheckpoint(int level, int health)
+    {
+        var difficulty = (Difficulty)level;
+        var game = new Game(m_areas[0], 0, new Random(1), partner: 2, difficulty: difficulty);
+        Assert.That(game.Players.Select(p => p.Hero.Health), Is.EqualTo(new[] { health, health }));
+        var checkpoint = game.CreateCheckpoint();
+        Assert.That(checkpoint.Difficulty, Is.EqualTo(difficulty));
+        Assert.That(checkpoint.IsValid, Is.True);
+        var restored = Game.StartFrom(checkpoint, m_areas[1]);
+        Assert.That(restored.Difficulty, Is.EqualTo(difficulty));
+        Assert.That(restored.Players.Select(p => p.Hero.Health), Is.EqualTo(new[] { health, health }));
+        Assert.That(Game.NewPartnerCheckpoint(1, difficulty).Health, Is.EqualTo(health));
+    }
+
+    [Test]
+    public void PlayerTwosHeroScreenCannotChangeTheDifficultyPlayerOneChose()
+    {
+        var one = HeroSelection.Load(m_areas[0], 0, false);
+        one.Tick(new GameInput(Z: -1));
+        Assert.That(one.Difficulty, Is.EqualTo(Difficulty.Easy));
+        var two = HeroSelection.Load(m_areas[0], 1, false, difficulty: one.Difficulty, excluded: 0);
+        two.Tick(new GameInput(Z: 1));
+        two.Tick(default);
+        two.Tick(new GameInput(Z: -1));
+        Assert.That(two.Difficulty, Is.EqualTo(Difficulty.Easy), "Only player one picks the difficulty.");
     }
 }

@@ -31,6 +31,87 @@ public class GoldenAxeGameplayTests
     [OneTimeSetUp]
     public void LoadAreas() => m_areas = Enumerable.Range(0, ArcadeData.AreaCount).Select(i => new ArcadeData(ArcadeData.AssetDirectory, i)).ToArray();
 
+    [TestCase(0, 48, 12)]
+    [TestCase(1, 36, 16)]
+    [TestCase(2, 36, 20)]
+    public void DifficultySetsHeroAndEnemyHealthAndKeepsItAfterRespawning(int difficulty, int health, int enemyHealth)
+    {
+        var game = new Game(m_areas[0], difficulty: (Difficulty)difficulty);
+        Assert.That(game.Hero.Health, Is.EqualTo(health));
+        Assert.That(game.HeroHealthSlots, Is.EqualTo(health / 12));
+        var enemy = game.Add(ActorKind.Heninger, Moves.Heninger, 0x18, 16, game.Hero.X + 60, game.Hero.Z);
+        Assert.That(enemy.Health, Is.EqualTo(enemyHealth));
+        Assert.That(game.Add(ActorKind.Chicken, Moves.Chicken, 0x23, 99, game.Hero.X, game.Hero.Z).Health, Is.EqualTo(99));
+        game.Actors.RemoveAll(a => a != game.Hero);
+        game.Hero.Health = 0;
+        game.Hero.SetState(FighterState.Respawning);
+        for (var tick = 0; tick < 180; tick++)
+            game.Tick(default);
+        Assert.That(game.Hero.Health, Is.EqualTo(health));
+    }
+
+    [TestCase(0)]
+    [TestCase(1)]
+    [TestCase(2)]
+    public void EasyCampKeepsPotionsAndStillOffersThiefLoot(int area)
+    {
+        var game = new Game(m_areas[area], difficulty: Difficulty.Easy);
+        typeof(Game).GetProperty(nameof(Game.Potions))!.SetValue(game, 4);
+        typeof(Game).GetProperty(nameof(Game.Complete))!.SetValue(game, true);
+        game.StartCamp();
+        Assert.That(game.Potions, Is.EqualTo(4));
+        Assert.That(game.Actors.Any(a => a.Kind == ActorKind.CampPotion), Is.False);
+        for (var tick = 0; tick < 900; tick++)
+            game.Tick(default);
+        Assert.That(game.Potions, Is.EqualTo(4));
+        Assert.That(game.Actors.Any(a => a.Kind == ActorKind.Thief && a.Items > 0), Is.True);
+    }
+
+    [Test]
+    public void HeroSelectionSeparatesDifficultyAndCharacterAndLocksBothWhenConfirmed()
+    {
+        var sounds = new List<ArcadeSound>();
+        var selection = HeroSelection.Load(m_areas[0], 0, false, playNavigationSound: (sound, _) => sounds.Add(sound));
+        Assert.That(selection.Difficulty, Is.EqualTo(Difficulty.Arcade));
+        selection.Tick(new GameInput(Z: -1));
+        Assert.That(selection.Difficulty, Is.EqualTo(Difficulty.Easy));
+        Assert.That(selection.Hero, Is.Zero);
+        selection.Tick(new GameInput(Z: 1, X: 1));
+        Assert.That(selection.Hero, Is.EqualTo(2));
+        Assert.That(selection.Difficulty, Is.EqualTo(Difficulty.Arcade));
+        selection.Tick(new GameInput(Z: 1));
+        Assert.That(selection.Difficulty, Is.EqualTo(Difficulty.Arcade), "Holding a direction selects only once.");
+        selection.Tick(default);
+        selection.Tick(new GameInput(Z: 1));
+        Assert.That(selection.Difficulty, Is.EqualTo(Difficulty.Hard));
+        selection.Tick(default);
+        selection.Tick(new GameInput(Z: 1));
+        Assert.That(sounds, Is.EqualTo(Enumerable.Repeat(ArcadeSound.Swing, 3)), "Holding a direction and pressing beyond an endpoint should stay silent.");
+        selection.Tick(new GameInput(AdvanceDialogue: true));
+        selection.Tick(new GameInput(Z: -1, X: -1));
+        Assert.That(selection.Difficulty, Is.EqualTo(Difficulty.Hard));
+        Assert.That(selection.Hero, Is.EqualTo(2));
+    }
+
+    [Test]
+    public void OrbitingTitleBlendsLetterEdgesAndFadesTheWholeFrame()
+    {
+        var title = AnimatedTitle.Load(m_areas[0]);
+        var screen = new PixelScreenData(ArcadeData.Width, ArcadeData.Height, title.Palette);
+        var pixels = new int[screen.Width * screen.Height];
+        title.Draw(screen, title.Palette, 75, 500);
+        screen.CopyToBgra(pixels);
+        // Mixed red and white ink appears along the inside of the border.
+        Assert.That(pixels.Any(pixel => (pixel & 0xffffff) == 0xff0000), Is.True);
+        Assert.That(pixels.Any(pixel => (pixel & 0xffffff) == 0xf7f7f7), Is.True);
+        Assert.That(pixels.Any(pixel => ((pixel >> 16) & 255) >= 248 &&
+            (pixel & 255) is > 0 and < 247 && (pixel & 255) == ((pixel >> 8) & 255)), Is.True);
+
+        title.Draw(screen, title.Palette, 75, 500, brightness: 0);
+        screen.CopyToBgra(pixels);
+        Assert.That(pixels.All(pixel => (pixel & 0xffffff) == 0), Is.True);
+    }
+
     [Test]
     public void StationaryEnemiesReachTheirSecondArcadeIdlePose()
     {
@@ -206,8 +287,8 @@ public class GoldenAxeGameplayTests
     public void OpeningHeningerCompletesHisComboBeforeCoolingDown(int hero)
     {
         var game = new Game(m_areas[0], hero, new Random(0), playOpening: true);
-        Assert.That(Game.HealthSlots, Is.EqualTo(4));
-        Assert.That(game.Hero.Health, Is.EqualTo(48));
+        Assert.That(Game.HealthSlots, Is.EqualTo(3));
+        Assert.That(game.Hero.Health, Is.EqualTo(36));
         var health = new List<int>();
         for (var tick = 0; tick < 1600; tick++)
         {
@@ -217,7 +298,7 @@ public class GoldenAxeGameplayTests
                 health.Add(game.Hero.Health);
             if (health.Count == 3 && game.Actors.Any(a => a.IsEnemy && a.Cooldown == 45))
             {
-                Assert.That(health, Is.EqualTo(new[] { 46, 44, 40 }));
+                Assert.That(health, Is.EqualTo(new[] { Game.MaxHeroHealth - 2, Game.MaxHeroHealth - 4, Game.MaxHeroHealth - 8 }));
                 return;
             }
         }
@@ -252,7 +333,7 @@ public class GoldenAxeGameplayTests
             Assert.That(enemy.X, Is.EqualTo(startX));
         }
         Assert.That(hits, Is.EqualTo(new[] { 31, 65, 65 + finalInterval }));
-        Assert.That(hero.Health, Is.EqualTo(40));
+        Assert.That(hero.Health, Is.EqualTo(Game.MaxHeroHealth - 8));
     }
 
     [TestCase(30, true)]
@@ -1321,7 +1402,7 @@ public class GoldenAxeGameplayTests
         game.PlaySound = (sound, _) => sounds.Add(sound);
         // Align the end of recovery with this knight's four-frame decision phase.
         var ticksUntilStanding = 1 + ((knight.Id - game.TickCount - 3) & 3);
-        knight.StateTicks = 24 - ticksUntilStanding;
+        knight.StateTicks = knight.GetUpDuration - ticksUntilStanding;
         for (var tick = 0; tick < ticksUntilStanding; tick++)
             game.Tick(default);
         Assert.That(knight.State, Is.EqualTo(FighterState.Idle));
@@ -1501,7 +1582,7 @@ public class GoldenAxeGameplayTests
     {
         var game = new Game(m_areas[4], 1);
         var hero = game.Hero;
-        hero.Health = 24;
+        hero.Health = game.HeroHealthLimit / 2;
         var guard = game.Add(ActorKind.Skeleton, Moves.Skeleton, 0x70, 16, hero.X + 13, hero.Z - 2);
         var adder = game.Add(ActorKind.DeathAdder, Moves.DeathAdder, 0x50, 64, hero.X - 18, hero.Z - 4);
         foreach (var enemy in new[] { guard, adder })
@@ -2162,6 +2243,113 @@ public class GoldenAxeGameplayTests
     }
 
     [Test]
+    public void CombatKnockdownsUseEachEnemysArcadeFlightAndGetUpPoses()
+    {
+        // Ticks are relative to first contact, as in the set 6 captures.
+        foreach (var (kind, moves, flat, sitting, crouching, standingTick) in new[]
+        {
+            (ActorKind.Heninger, Moves.Heninger, 158, 159, 160, 107),
+            (ActorKind.Longmoan, Moves.Longmoan, 1000, 1005, 994, 123),
+            (ActorKind.Amazon, Moves.Amazon, 758, 759, 760, 107),
+            (ActorKind.Skeleton, Moves.Skeleton, 820, 821, 822, 123),
+            (ActorKind.Skeleton, Moves.ArmouredSkeleton, 820, 821, 822, 123),
+            (ActorKind.BadBrother, Moves.Brother, 265, 266, 267, 107),
+            (ActorKind.Knight, Moves.Knight, 1113, 1111, 1112, 99),
+            (ActorKind.DeathAdder, Moves.DeathAdder, 426, 427, 428, 107)
+        })
+        {
+            var game = new Game(m_areas[0]);
+            var hero = game.Hero;
+            hero.X = game.Progress + 110;
+            hero.Z = 4263;
+            hero.Y = game.Ground(hero.X, hero.Z);
+            var enemy = game.Add(kind, moves, 0x1b, 48, hero.X + 52, hero.Z);
+            enemy.Cooldown = 1000;
+            enemy.Facing = -1;
+            hero.Facing = 1;
+            hero.SetState(FighterState.Attacking, game.Character.Back, attack: true);
+            hero.Animation.Seek(6);
+            int[] heights = kind == ActorKind.Knight
+                ? [3, 5, 7, 9, 11, 13, 14, 15, 16, 16, 16, 16, 16, 16, 15, 14, 13, 11, 9, 7, 5, 3, 0]
+                : [4, 7, 10, 13, 16, 19, 21, 23, 25, 26, 27, 28, 29, 30, 30, 30, 30, 29, 28, 27, 26, 25, 23, 21, 19, 16, 13, 10, 7, 4, 0];
+            var landing = heights.Length - 1;
+            var speed = kind == ActorKind.Heninger ? 1.5 : 3;
+            var start = enemy.X;
+            for (var tick = 0; tick <= standingTick; tick++)
+            {
+                game.Tick(default);
+                var context = $"{kind} at tick {tick}";
+                if (tick <= landing)
+                {
+                    var ground = ArcadeRenderer.SnapSpriteCoordinate(hero.Y);
+                    Assert.That(ground - ArcadeRenderer.SnapSpriteCoordinate(enemy.Y), Is.EqualTo(heights[tick]), context);
+                }
+                if (tick == landing)
+                {
+                    Assert.That(enemy.State, Is.EqualTo(FighterState.Down), context);
+                    Assert.That(enemy.X - start, Is.EqualTo(speed * (landing + 1)), context);
+                }
+                if (tick >= landing + 2 && tick < landing + 62)
+                    Assert.That(enemy.Animation.Current.Frame, Is.EqualTo(flat), context);
+                if (tick == landing + 62)
+                    Assert.That(enemy.Animation.Current.Frame, Is.EqualTo(sitting), context);
+                if (tick == standingTick - 1)
+                    Assert.That(enemy.Animation.Current.Frame, Is.EqualTo(crouching), context);
+            }
+            Assert.That(enemy.State, Is.EqualTo(kind == ActorKind.DeathAdder ? FighterState.Attacking : FighterState.Idle));
+        }
+    }
+
+    [Test]
+    public void ValkyrieShowsBothRecoilPosesBeforeRecovering()
+    {
+        var game = new Game(m_areas[0]);
+        var hero = game.Hero;
+        var enemy = game.Add(ActorKind.Amazon, Moves.Amazon, 0x63, 16, hero.X + 42, hero.Z);
+        enemy.Cooldown = 1000;
+        for (var tick = 0; tick < 30 && enemy.State != FighterState.Hurt; tick++)
+            game.Tick(new GameInput(Attack: true));
+        for (var tick = 0; tick < 75; tick++)
+        {
+            Assert.That(enemy.State, Is.EqualTo(FighterState.Hurt));
+            Assert.That(enemy.Animation.Current.Frame, Is.EqualTo(tick < 16 ? 754 : 753), $"Tick {tick}");
+            game.Tick(default);
+        }
+        Assert.That(enemy.State, Is.EqualTo(FighterState.Idle));
+    }
+
+    [TestCase(1, 8)]
+    [TestCase(-1, 16)]
+    public void SoldierKnockbackMatchesArcadeFlightAndLanding(int direction, int health)
+    {
+        var game = new Game(m_areas[0]);
+        var hero = game.Hero;
+        hero.X = game.Progress + 150;
+        hero.Z = 4263;
+        hero.Y = game.Ground(hero.X, hero.Z);
+        var enemy = game.Add(ActorKind.Heninger, Moves.Heninger, 0x1b, health, hero.X + direction * 52, hero.Z);
+        enemy.Cooldown = 1000;
+        enemy.Facing = -direction;
+        hero.SetState(FighterState.Attacking, game.Character.Back, attack: true);
+        hero.Facing = direction;
+        hero.Animation.Seek(6);
+        var start = enemy.X;
+        for (var tick = 0; tick <= 32; tick++)
+        {
+            game.Tick(default);
+            var frame = tick switch { < 8 => 150, < 24 => 161, < 32 => 162, _ => 158 };
+            Assert.That(enemy.Animation.Current.Frame, Is.EqualTo(frame), $"Tick {tick}");
+            Assert.That(enemy.X, Is.EqualTo(start + direction * 1.5 * Math.Min(tick + 1, 31)));
+            Assert.That(enemy.State, Is.EqualTo(tick < 30 ? FighterState.Flying : FighterState.Down));
+            if (tick == 15)
+                Assert.That(hero.Y - enemy.Y, Is.EqualTo(30));
+            if (tick >= 30)
+                Assert.That(enemy.Y, Is.EqualTo(game.Ground(enemy.X, enemy.Z)));
+        }
+        Assert.That(enemy.Health, Is.EqualTo(health - 8));
+    }
+
+    [Test]
     public void ShoulderBargeKnocksAnEnemyOverTheTurtleVillageEdge()
     {
         var game = new Game(m_areas[1]);
@@ -2671,6 +2859,106 @@ public class GoldenAxeGameplayTests
             }
         }
         Assert.That(paused && ran && movedInDepth, Is.True, "Choose directions in depth as well as sideways, with stationary pauses between runs.");
+    }
+
+    [TestCase(0, 0x2b10c)]
+    [TestCase(0, 0x2c264)]
+    [TestCase(3, 0x2c276)]
+    public void EnemyChickenSwipeSoundsOnceAfterOneTick(int area, int routine)
+    {
+        var game = new Game(m_areas[area]);
+        var hero = game.Hero;
+        game.Spawn(new SpawnDefinition((int)game.Progress, (int)hero.X + 35, (int)hero.Z, 0, routine));
+        var chicken = game.Actors.Single(a => a.Kind == ActorKind.Chicken);
+        chicken.Cooldown = 0;
+        var swipes = new List<int>();
+        game.PlaySound = (sound, _) =>
+        {
+            if (sound == ArcadeSound.ChickenSwipe)
+                swipes.Add(game.TickCount);
+        };
+        for (var tick = 0; tick < 20 && chicken.State != FighterState.Attacking; tick++)
+            game.Tick(default);
+        Assert.That(chicken.State, Is.EqualTo(FighterState.Attacking));
+        var start = game.TickCount;
+        for (var tick = 0; tick < 50 && chicken.State == FighterState.Attacking; tick++)
+            game.Tick(default);
+        Assert.That(swipes, Is.EqualTo(new[] { start + 1 }));
+    }
+
+    [Test]
+    public void PitFallPlaysOneLandingThud([Range(0, 2)] int character, [Range(0, 3)] int mount)
+    {
+        var game = new Game(m_areas[2], character);
+        AdvanceTo(game, 4625);
+        var hero = game.Hero;
+        hero.X = 4820;
+        hero.Z = 4184;
+        Assert.That(game.Ground(hero.X, hero.Z), Is.GreaterThanOrEqualTo(5248));
+        var body = hero;
+        if (mount > 0)
+        {
+            var kind = new[] { ActorKind.Chicken, ActorKind.BlueDragon, ActorKind.RedDragon }[mount - 1];
+            body = game.Add(kind, game.Character.RidingMoves(kind), 0x23, 99, hero.X, hero.Z);
+            hero.Mount = body;
+            body.Rider = hero;
+        }
+        body.Y = 5200;
+        body.SetState(FighterState.Falling, body.Moves.Jump);
+        var sounds = new List<ArcadeSound>();
+        game.PlaySound = (sound, _) => sounds.Add(sound);
+        game.Tick(default);
+        Assert.That(hero.State, Is.EqualTo(FighterState.Respawning));
+        Assert.That(sounds, Is.EqualTo(new[] { ArcadeSound.Land }));
+        for (var tick = 0; tick < 10; tick++)
+            game.Tick(default);
+        Assert.That(sounds.Count(sound => sound == ArcadeSound.Land), Is.EqualTo(1));
+        Assert.That(sounds, Does.Not.Contain(ArcadeSound.ChickenSwipe));
+    }
+
+    [Test]
+    public void ChickenTailSwipeTurnsRiderAndMountOnSuccessiveAttacks([Range(0, 2)] int character)
+    {
+        var data = m_areas[0];
+        var game = new Game(data, character);
+        var hero = game.Hero;
+        var chicken = game.Add(ActorKind.Chicken, game.Character.MountedMoves, 0x23, 99, hero.X, hero.Z);
+        hero.Mount = chicken;
+        chicken.Rider = hero;
+        hero.Facing = chicken.Facing = 1;
+        int[][] riders = [[284, 284, 285, 283, 283], [389, 389, 390, 390, 390], [944, 943, 943, 944, 944]];
+        int[] frames = [196, 197, 198, 199, 191];
+
+        var swipeTicks = new List<int>();
+        game.PlaySound = (sound, _) =>
+        {
+            if ((int)sound == 0xa2)
+                swipeTicks.Add(game.TickCount);
+        };
+        foreach (var direction in new[] { 1, -1 })
+        {
+            var start = game.TickCount;
+            swipeTicks.Clear();
+            for (var tick = 0; tick <= 20; tick++)
+            {
+                game.Tick(new GameInput(Attack: tick == 0));
+                var pose = Math.Min(tick / 4, frames.Length - 1);
+                var animation = chicken.Animation;
+                var rider = data.Riders[animation.Address][animation.Index];
+                Assert.That(animation.Current.Frame, Is.EqualTo(frames[pose]));
+                Assert.That(rider[0], Is.EqualTo(riders[character][pose]));
+                var flipped = (animation.Current.Flags & 1) != 0 ^ chicken.Facing < 0;
+                Assert.That(flipped, Is.EqualTo(tick < 16 ? direction > 0 : direction < 0));
+                var riderFlipped = (rider[1] != 0) ^ chicken.Facing < 0;
+                var facesForward = pose == 0 || pose == 2 && character != 1;
+                Assert.That(riderFlipped, Is.EqualTo(facesForward ^ direction < 0));
+            }
+            Assert.That(chicken.State, Is.EqualTo(FighterState.Idle));
+            Assert.That(chicken.Facing, Is.EqualTo(-direction));
+            Assert.That(hero.Facing, Is.EqualTo(chicken.Facing));
+            // MAME sends 0xA2 one tick after frame 196 first appears, even on a miss.
+            Assert.That(swipeTicks, Is.EqualTo(new[] { start + 2 }));
+        }
     }
 
     [TestCase(0, -11, true)]

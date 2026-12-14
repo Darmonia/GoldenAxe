@@ -18,7 +18,7 @@ internal enum ArcadeSound
     AttackGrunt = 0x98,
     SkeletonHit = 0xa6,
     Hammer = 0xa8,
-    PitScream = 0xa2,
+    ChickenSwipe = 0xa2,
     BackAttack = 0xbe,
     CrushingBlow = 0xa1,
     MoundBreak = 0xa7,

@@ -1,11 +1,9 @@
 using System;
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Threading;
 
@@ -16,9 +14,8 @@ internal sealed class GameWindow : Window
     private readonly Stopwatch m_clock = new();
     private readonly DispatcherTimer m_timer = new() { Interval = TimeSpan.FromSeconds(1.0 / 60) };
     private readonly int[] m_frame = new int[ArcadeData.Width * ArcadeData.Height];
-    private readonly WriteableBitmap m_bitmap = new(new PixelSize(ArcadeData.Width, ArcadeData.Height),
-        new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
-    private readonly Image m_image;
+    private readonly CrtDisplay m_image = new();
+    private bool m_displayKeyHeld;
     private readonly GameBackdrop m_backdrop = new();
     private readonly Cursor m_hiddenCursor = new(StandardCursorType.None);
     private WindowState m_windowedState;
@@ -36,8 +33,6 @@ internal sealed class GameWindow : Window
         MinHeight = ArcadeData.Height;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = Brushes.Black;
-        m_image = new Image { Source = m_bitmap, Stretch = Stretch.Uniform };
-        RenderOptions.SetBitmapInterpolationMode(m_image, BitmapInterpolationMode.None);
         Content = new Grid { ClipToBounds = true, Children = { m_backdrop, m_image } };
         PropertyChanged += (_, change) =>
         {
@@ -55,6 +50,7 @@ internal sealed class GameWindow : Window
         Deactivated += (_, _) =>
         {
             m_fullscreenKeyHeld = false;
+            m_displayKeyHeld = false;
             m_campaign.ClearInput();
         };
         Closed += (_, _) =>
@@ -62,7 +58,7 @@ internal sealed class GameWindow : Window
             m_timer.Stop();
             m_gamepad?.Dispose();
             m_campaign.Dispose();
-            m_bitmap.Dispose();
+            m_image.Dispose();
             m_backdrop.Dispose();
             m_hiddenCursor.Dispose();
         };
@@ -71,7 +67,13 @@ internal sealed class GameWindow : Window
     protected override void OnKeyDown(KeyEventArgs e)
     {
         var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Alt;
-        if (e.Key == Key.Enter && (m_fullscreenKeyHeld || e.KeyModifiers == modifier))
+        if (e.Key == Key.F2)
+        {
+            if (!m_displayKeyHeld)
+                m_image.ToggleCrt();
+            m_displayKeyHeld = true;
+        }
+        else if (e.Key == Key.Enter && (m_fullscreenKeyHeld || e.KeyModifiers == modifier))
         {
             if (!m_fullscreenKeyHeld)
             {
@@ -92,7 +94,9 @@ internal sealed class GameWindow : Window
 
     protected override void OnKeyUp(KeyEventArgs e)
     {
-        if (e.Key == Key.Enter && m_fullscreenKeyHeld)
+        if (e.Key == Key.F2)
+            m_displayKeyHeld = false;
+        else if (e.Key == Key.Enter && m_fullscreenKeyHeld)
             m_fullscreenKeyHeld = false;
         else if (!IsDisplayModifier(e.Key))
             m_campaign.SetKey(e.Key, false);
@@ -111,15 +115,7 @@ internal sealed class GameWindow : Window
         m_gamepad?.Poll(IsActive);
         m_campaign.Update(elapsed);
         m_campaign.CopyFrame(m_frame);
-        using (var surface = m_bitmap.Lock())
-        {
-            if (surface.RowBytes == ArcadeData.Width * sizeof(int))
-                Marshal.Copy(m_frame, 0, surface.Address, m_frame.Length);
-            else
-                for (var y = 0; y < ArcadeData.Height; y++)
-                    Marshal.Copy(m_frame, y * ArcadeData.Width, surface.Address + y * surface.RowBytes, ArcadeData.Width);
-        }
+        m_image.Update(m_frame, ClientSize, RenderScaling);
         m_backdrop.Update(m_frame, ClientSize);
-        m_image.InvalidateVisual();
     }
 }

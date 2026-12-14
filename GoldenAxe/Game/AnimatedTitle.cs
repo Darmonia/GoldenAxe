@@ -80,7 +80,7 @@ internal sealed class AnimatedTitle
         }
     }
 
-    internal void Draw(PixelScreenData screen, Rgb[] palette, int elapsed, int duration)
+    internal void Draw(PixelScreenData screen, Rgb[] palette, int elapsed, int duration, double brightness = 1)
     {
         var tick = FirstTick + elapsed;
         m_blendPens.Clear();
@@ -95,6 +95,8 @@ internal sealed class AnimatedTitle
                 (byte)(a.R + (b.R - a.R) * dusk), (byte)(a.G + (b.G - a.G) * dusk), (byte)(a.B + (b.B - a.B) * dusk));
         }
 
+        // Translucent edges capture the background colour as they are drawn.
+        ArcadeTitleCard.ApplyBrightness(screen, brightness);
         var scroll = tick < 560 ? (tick - 400) * 1.6 :
             tick < 640 ? (tick - 560) * (207 / 80.0) : 207 + (tick - 640) * 0.5;
         for (var y = 0; y < Height; y++)
@@ -141,12 +143,11 @@ internal sealed class AnimatedTitle
         DrawLetters(screen, tick, behind: false);
 
         var logo = m_data.Frames[1127];
-        var progress = FadeOpacity(tick - FadeStart);
+        screen.BeginTranslucentSprite((byte)Math.Round(255 * FadeOpacity(tick - FadeStart)));
         for (var y = 0; y < LogoHeight; y++)
         for (var x = 0; x < Width; x++)
         {
             var index = y * Width + x;
-            var from = pixels[index];
             var to = m_background[index];
             var logoX = x - 17;
             if (logoX >= 0 && logoX < logo.Width)
@@ -155,8 +156,9 @@ internal sealed class AnimatedTitle
                 if (pen is > 0 and < 15)
                     to = m_logo[pen];
             }
-            pixels[index] = Blend(screen, from, to, progress);
+            screen.SetPixelAtOffset(LogoTop * Width + index, to);
         }
+        screen.EndTranslucentSprite();
     }
 
     private static double FadeOpacity(int elapsed)
@@ -188,8 +190,8 @@ internal sealed class AnimatedTitle
     private void DrawLetters(PixelScreenData screen, int tick, bool behind)
     {
         const double orbitRadius = 122, orbitCenterY = 72, baseScale = 0.69;
-        Span<(double Depth, int Frame, int Left, int Top, int Width, int Height)> letters = stackalloc
-            (double, int, int, int, int, int)[s_letters.Length];
+        Span<(double Depth, int Frame, double Left, double Top, double Width, double Height)> letters = stackalloc
+            (double, int, double, double, double, double)[s_letters.Length];
         var count = 0;
         for (var i = 0; i < s_letters.Length; i++)
         {
@@ -224,15 +226,69 @@ internal sealed class AnimatedTitle
                 continue;
             x += (s_centers[i] - x) * settle;
             top += (LogoTop - top) * settle;
-            var width = (int)Math.Round(sprite.Width * (scale + (0.51 - scale) * settle));
-            letters[count++] = (age < 16 ? 1 : depth * (1 - settle), frame, (int)Math.Round(x - width * 0.5),
-                (int)Math.Round(top), width, (int)Math.Round(height + (LogoHeight - height) * settle));
+            var width = sprite.Width * (scale + (0.51 - scale) * settle);
+            letters[count++] = (age < 16 ? 1 : depth * (1 - settle), frame, x - width * 0.5,
+                top, width, height + (LogoHeight - height) * settle);
         }
 
         var visible = letters[..count];
         visible.Sort(static (a, b) => a.Depth.CompareTo(b.Depth));
         foreach (var (_, frame, left, top, width, height) in visible)
-            Sprite(screen, frame, m_letters, left, top, width, height);
+            DrawLetter(screen, m_data.Frames[frame], left, top, width, height);
+    }
+
+    private void DrawLetter(PixelScreenData screen, SpriteFrame frame, double left, double top, double width, double height)
+    {
+        // Sample a 4x4 grid at the projected position. The original glyph has just
+        // two inks, so colour and coverage can be resolved independently.
+        const int samples = 4, total = samples * samples;
+        var start = Math.Max(0, (int)Math.Floor(left));
+        var end = Math.Min(Width, (int)Math.Ceiling(left + width));
+        if (end <= start)
+            return;
+        Span<int> columns = stackalloc int[(end - start) * samples];
+        for (var i = 0; i < columns.Length; i++)
+            columns[i] = (int)Math.Floor((start + (i + 0.5) / samples - left) * frame.Width / width);
+
+        Span<int> rows = stackalloc int[samples];
+        for (var y = Math.Max(0, (int)Math.Floor(top)); y < Height && y < top + height; y++)
+        {
+            var count = 0;
+            for (var i = 0; i < samples; i++)
+            {
+                var sy = (int)Math.Floor((y + (i + 0.5) / samples - top) * frame.Height / height);
+                if ((uint)sy < frame.Height)
+                    rows[count++] = (frame.Y + sy) * m_data.SpriteStride + frame.X;
+            }
+            for (var x = start; x < end; x++)
+            {
+                int red = 0, white = 0;
+                for (var i = 0; i < samples; i++)
+                {
+                    var sx = columns[(x - start) * samples + i];
+                    if ((uint)sx >= frame.Width)
+                        continue;
+                    for (var j = 0; j < count; j++)
+                    {
+                        var pen = m_data.SpritePens[rows[j] + sx];
+                        if (pen == 1) red++;
+                        if (pen == 2) white++;
+                    }
+                }
+                var covered = red + white;
+                if (covered == 0)
+                    continue;
+                var ink = Blend(screen, m_letters[1], m_letters[2], white / (double)covered);
+                if (covered == total)
+                {
+                    screen.SetPixelAtOffset(y * Width + x, ink);
+                    continue;
+                }
+                screen.BeginTranslucentSprite((byte)((covered * 255 + total / 2) / total));
+                screen.SetPixelAtOffset(y * Width + x, ink);
+                screen.EndTranslucentSprite();
+            }
+        }
     }
 
     private void DrawEmblem(PixelScreenData screen, int top, int tick)
@@ -247,11 +303,19 @@ internal sealed class AnimatedTitle
             if (pen == m_key)
                 continue;
             var destination = top * Width + offset;
+            if (m_emblemOutline[offset] && tick <= FadeStart)
+            {
+                // A rear letter may already be translucent underneath this edge.
+                screen.BeginTranslucentSprite(51);
+                screen.SetPixelAtOffset(destination, m_black);
+                screen.EndTranslucentSprite();
+                continue;
+            }
             if (m_emblemOutline[offset])
                 pen = Blend(screen, screen.Pixels[destination], m_black, 0.20);
             else if (m_polishedGold[pen])
                 pen = GlintPen(screen, pen, x + y / 3 - sweep);
-            screen.Pixels[destination] = pen;
+            screen.SetPixelAtOffset(destination, pen);
         }
     }
 

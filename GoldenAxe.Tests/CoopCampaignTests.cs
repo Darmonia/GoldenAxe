@@ -322,7 +322,7 @@ public class CoopCampaignTests
         m_campaign.SetKey(Key.P, true);
         m_campaign.SetKey(Key.P, false);
         Assert.That(Field<bool>("m_coop"), Is.True);
-        Assert.That(m_store.Save(new AreaCheckpoint(0, 0, 48, 2, 1) { Partner = new PlayerCheckpoint(2, 48, 2, 1) }), Is.True);
+        Assert.That(m_store.Save(new AreaCheckpoint(0, 0, Game.MaxHeroHealth, 2, 1) { Partner = new PlayerCheckpoint(2, Game.MaxHeroHealth, 2, 1) }), Is.True);
         m_campaign.GamepadConnectionChanged(PadA, connected: false);
         m_campaign.SetKey(Key.F9, true);
         m_campaign.SetKey(Key.F9, false);
@@ -374,7 +374,7 @@ public class CoopCampaignTests
         StringAssert.DoesNotContain("Partner", File.ReadAllText(m_file));
         Assert.That(m_store.Load(), Is.EqualTo(solo));
 
-        var pair = new AreaCheckpoint(2, 0, 48, 2, 1) { Partner = new PlayerCheckpoint(2, 12, 0, 2) };
+        var pair = new AreaCheckpoint(2, 0, Game.MaxHeroHealth, 2, 1) { Partner = new PlayerCheckpoint(2, 12, 0, 2) };
         Assert.That(m_store.Save(pair), Is.True);
         StringAssert.Contains("\"Version\":2", File.ReadAllText(m_file));
         var loaded = m_store.Load();
@@ -382,11 +382,30 @@ public class CoopCampaignTests
         Assert.That(loaded!.Partner, Is.EqualTo(pair.Partner));
     }
 
-    [TestCase("{\"Version\":2,\"Area\":0,\"Hero\":0,\"Health\":48,\"Lives\":2,\"Potions\":1}")]
-    [TestCase("{\"Version\":2,\"Area\":0,\"Hero\":0,\"Health\":48,\"Lives\":2,\"Potions\":1,\"Partner\":{\"Hero\":0,\"Health\":48,\"Lives\":2,\"Potions\":1}}")]
-    [TestCase("{\"Version\":2,\"Area\":0,\"Hero\":0,\"Health\":48,\"Lives\":2,\"Potions\":1,\"Partner\":{\"Hero\":9,\"Health\":48,\"Lives\":2,\"Potions\":1}}")]
-    [TestCase("{\"Version\":3,\"Area\":0,\"Hero\":0,\"Health\":48,\"Lives\":2,\"Potions\":1}")]
-    [TestCase("{\"Version\":2147483648,\"Area\":0,\"Hero\":0,\"Health\":48,\"Lives\":2,\"Potions\":1}")]
+    [Test]
+    public void CoopSavesKeepTheDifficultyAndItsLargerEasyHealthBars()
+    {
+        var easy = new AreaCheckpoint(1, 0, 48, 2, 1, Difficulty.Easy) { Partner = new PlayerCheckpoint(2, 48, 2, 1) };
+        Assert.That(m_store.Save(easy), Is.True);
+        Assert.That(m_store.Load(), Is.EqualTo(easy));
+        Assert.That(m_store.Load()!.Partner, Is.EqualTo(easy.Partner));
+
+        var hard = new AreaCheckpoint(1, 0, 20, 2, 1, Difficulty.Hard) { Partner = new PlayerCheckpoint(1, 12, 1, 1) };
+        Assert.That(m_store.Save(hard), Is.True);
+        Assert.That(m_store.Load(), Is.EqualTo(hard));
+
+        // A hard (or arcade) save cannot claim an easy-sized health bar for either player.
+        File.WriteAllText(m_file, "{\"Version\":2,\"Area\":0,\"Hero\":0,\"Health\":48,\"Lives\":2,\"Potions\":1,\"Partner\":{\"Hero\":2,\"Health\":12,\"Lives\":2,\"Potions\":1},\"Difficulty\":2}");
+        Assert.That(m_store.Load(), Is.Null);
+        File.WriteAllText(m_file, "{\"Version\":2,\"Area\":0,\"Hero\":0,\"Health\":12,\"Lives\":2,\"Potions\":1,\"Partner\":{\"Hero\":2,\"Health\":48,\"Lives\":2,\"Potions\":1}}");
+        Assert.That(m_store.Load(), Is.Null);
+    }
+
+    [TestCase("{\"Version\":2,\"Area\":0,\"Hero\":0,\"Health\":36,\"Lives\":2,\"Potions\":1}")]
+    [TestCase("{\"Version\":2,\"Area\":0,\"Hero\":0,\"Health\":36,\"Lives\":2,\"Potions\":1,\"Partner\":{\"Hero\":0,\"Health\":36,\"Lives\":2,\"Potions\":1}}")]
+    [TestCase("{\"Version\":2,\"Area\":0,\"Hero\":0,\"Health\":36,\"Lives\":2,\"Potions\":1,\"Partner\":{\"Hero\":9,\"Health\":36,\"Lives\":2,\"Potions\":1}}")]
+    [TestCase("{\"Version\":3,\"Area\":0,\"Hero\":0,\"Health\":36,\"Lives\":2,\"Potions\":1}")]
+    [TestCase("{\"Version\":2147483648,\"Area\":0,\"Hero\":0,\"Health\":36,\"Lives\":2,\"Potions\":1}")]
     [TestCase("{\"Version\":99999999999999999999999999,\"Area\":0}")]
     [TestCase("{\"Version\":[]}")]
     [TestCase("{\"Version\":\"2\"}")]
