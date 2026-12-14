@@ -36,7 +36,7 @@ internal sealed class GamepadMapper
         (SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, Key.LeftShift),
         (SDL_GAMEPAD_BUTTON_DPAD_LEFT, Key.Left), (SDL_GAMEPAD_BUTTON_DPAD_RIGHT, Key.Right),
         (SDL_GAMEPAD_BUTTON_DPAD_UP, Key.Up), (SDL_GAMEPAD_BUTTON_DPAD_DOWN, Key.Down),
-        (SDL_GAMEPAD_BUTTON_WEST, Key.LeftCtrl), (SDL_GAMEPAD_BUTTON_NORTH, Key.Space),
+        (SDL_GAMEPAD_BUTTON_WEST, Key.LeftCtrl), (SDL_GAMEPAD_BUTTON_SOUTH, Key.Space),
         (SDL_GAMEPAD_BUTTON_EAST, Key.Tab), (SDL_GAMEPAD_BUTTON_START, Key.P),
         (SDL_GAMEPAD_BUTTON_BACK, Key.Escape)
     ];

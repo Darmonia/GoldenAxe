@@ -100,16 +100,16 @@ public class GamepadControllerTests
             Assert.That(Read(), Is.EqualTo(new GameInput(Attack: true, AdvanceDialogue: true)));
             Assert.That(Read(), Is.EqualTo(new GameInput(Attack: true)));
             Button(SDL_GAMEPAD_BUTTON_WEST, false);
-            Button(SDL_GAMEPAD_BUTTON_NORTH, true);
+            Button(SDL_GAMEPAD_BUTTON_SOUTH, true);
             Assert.That(Read(), Is.EqualTo(new GameInput(Jump: true)));
             Button(SDL_GAMEPAD_BUTTON_EAST, true);
             Assert.That(Read(), Is.EqualTo(new GameInput(Magic: true)));
             Assert.That(Read(), Is.EqualTo(default(GameInput)));
 
-            Button(SDL_GAMEPAD_BUTTON_NORTH, false);
+            Button(SDL_GAMEPAD_BUTTON_SOUTH, false);
             Read();
             Button(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, true);
-            Button(SDL_GAMEPAD_BUTTON_NORTH, true);
+            Button(SDL_GAMEPAD_BUTTON_SOUTH, true);
             Assert.That(Read(), Is.EqualTo(new GameInput(Dismount: true)));
             Button(SDL_GAMEPAD_BUTTON_DPAD_UP, true);
             SDL_SetJoystickVirtualAxis(stick, 0, 2000);

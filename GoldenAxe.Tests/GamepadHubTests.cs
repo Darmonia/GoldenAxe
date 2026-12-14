@@ -55,15 +55,22 @@ public class GamepadHubTests
     public void ActionButtonsMapToTheKeyboardKeys()
     {
         Assert.That(Update(new GamepadMapper(), pressed: SDL_GAMEPAD_BUTTON_WEST), Is.EqualTo(new[] { (Key.LeftCtrl, true) }));
-        Assert.That(Update(new GamepadMapper(), pressed: SDL_GAMEPAD_BUTTON_NORTH), Is.EqualTo(new[] { (Key.Space, true) }));
+        Assert.That(Update(new GamepadMapper(), pressed: SDL_GAMEPAD_BUTTON_SOUTH), Is.EqualTo(new[] { (Key.Space, true) }));
         Assert.That(Update(new GamepadMapper(), pressed: SDL_GAMEPAD_BUTTON_EAST), Is.EqualTo(new[] { (Key.Tab, true) }));
         Assert.That(Update(new GamepadMapper(), pressed: SDL_GAMEPAD_BUTTON_START), Is.EqualTo(new[] { (Key.P, true) }));
         Assert.That(Update(new GamepadMapper(), pressed: SDL_GAMEPAD_BUTTON_BACK), Is.EqualTo(new[] { (Key.Escape, true) }));
     }
 
     [Test]
+    public void JumpIsOnTheBottomFaceButtonAndTheTopOneDoesNothing()
+    {
+        Assert.That(Update(new GamepadMapper(), pressed: SDL_GAMEPAD_BUTTON_SOUTH), Is.EqualTo(new[] { (Key.Space, true) }));
+        Assert.That(Update(new GamepadMapper(), pressed: SDL_GAMEPAD_BUTTON_NORTH), Is.Empty);
+    }
+
+    [Test]
     public void DismountModifierArrivesBeforeJump() =>
-        Assert.That(Update(new GamepadMapper(), pressed: [SDL_GAMEPAD_BUTTON_NORTH, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER]),
+        Assert.That(Update(new GamepadMapper(), pressed: [SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER]),
             Is.EqualTo(new[] { (Key.LeftShift, true), (Key.Space, true) }));
 
     [Test]
