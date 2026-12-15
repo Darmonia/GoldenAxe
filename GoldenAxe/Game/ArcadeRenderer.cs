@@ -29,6 +29,7 @@ internal sealed class ArcadeRenderer
     private static readonly byte[] s_outputColorCurve = Enumerable.Range(0, 256)
         .Select(value => (byte)Math.Round(255 * Math.Pow(value / 255.0, 1.5))).ToArray();
     private readonly ArcadeData m_data;
+    private readonly InbetweenSprites m_inbetweens;
     private readonly Dictionary<int, System.Drawing.Rectangle> m_inkBounds = new();
     private readonly PoseFootprint?[] m_footprints;
     private readonly SunShadow[,] m_sunShadows;
@@ -59,9 +60,10 @@ internal sealed class ArcadeRenderer
 
     private sealed record MagicFrame(MagicVisual[] Active, MagicVisual[] Dim, MagicVisual[] Cages);
 
-    public ArcadeRenderer(ArcadeData data)
+    public ArcadeRenderer(ArcadeData data, InbetweenSprites inbetweens = null)
     {
         m_data = data;
+        m_inbetweens = inbetweens ?? InbetweenSprites.LoadDefault(data);
         m_footprints = new PoseFootprint?[data.Frames.Length];
         m_sunShadows = new SunShadow[data.Frames.Length, 2];
         m_orange = Color(255, 136, 0);
@@ -294,10 +296,16 @@ internal sealed class ArcadeRenderer
             if (translucent)
                 screen.BeginTranslucentSprite(opacity);
             var magicTint = flashMagicTargets && game.MagicTargets.Contains(actor);
-            Sprite(screen, step.Frame, actor.Palette,
-                point.X + step.Dx * actor.Facing, point.Y + step.Dy, flip,
-                flash: actor.Flash > 0 && !magicTint, softFlash: effects, softenOutline: effects && IsCharacter(actor),
-                campfireWood: effects && actor.Kind == ActorKind.Campfire);
+            var anchorX = point.X + step.Dx * actor.Facing;
+            var anchorY = point.Y + step.Dy;
+            if (actor.Kind == ActorKind.Hero && actor.Player is { Character: var hero } && actor.Palette == hero.Palette &&
+                actor.Flash <= 0 && !magicTint && (uint)step.Frame < m_data.Frames.Length &&
+                m_inbetweens.TryGet(actor.Animation, Array.IndexOf(HeroDefinition.All, hero), out var tween))
+                DrawTween(screen, tween, step, actor.Palette, anchorX, anchorY, flip, effects);
+            else
+                Sprite(screen, step.Frame, actor.Palette, anchorX, anchorY, flip,
+                    flash: actor.Flash > 0 && !magicTint, softFlash: effects, softenOutline: effects && IsCharacter(actor),
+                    campfireWood: effects && actor.Kind == ActorKind.Campfire);
             if (actor.Kind == ActorKind.BodyPile)
                 Sprite(screen, 1129 + actor.StateTicks / 6 % 4, DeathAdderEntrance.SnakePalette, point.X, point.Y, flip);
             if (magicTint)
@@ -1841,6 +1849,46 @@ internal sealed class ArcadeRenderer
                 if (flash && softFlash)
                     screen.LightPixel(offset, 56);
             }
+        }
+    }
+
+    private void DrawTween(PixelScreenData screen, InbetweenSprites.Tween tween, AnimationStep step, int palette,
+        double anchorX, double anchorY, bool flip, bool softenOutline)
+    {
+        // The canvas already includes the step offsets. Recover the frame-local origin before applying the ROM flip.
+        var ox = tween.Left - (double)step.Dx;
+        var left = SnapSpriteCoordinate(anchorX + (flip ? -ox - tween.Width : ox));
+        var top = SnapSpriteCoordinate(anchorY + tween.Top - step.Dy);
+        var frame = m_data.Frames[step.Frame];
+        var frameLeft = SnapSpriteCoordinate(anchorX + (flip ? -frame.Ox - frame.Width : frame.Ox));
+        var frameTop = SnapSpriteCoordinate(anchorY + frame.Oy);
+        var sourceColors = softenOutline ? m_data.SpriteColors[palette] : null;
+        var spritePalette = m_data.SpritePalette[palette];
+        var stride = m_data.SpriteStride;
+
+        foreach (var pixel in tween.Pixels)
+        {
+            var x = left + (flip ? tween.Width - 1 - pixel.X : pixel.X);
+            var y = top + pixel.Y;
+            if ((uint)x >= screen.Width || (uint)y >= screen.Height)
+                continue;
+
+            var offset = y * screen.Width + x;
+            var frameX = flip ? frame.Width - 1 - (x - frameLeft) : x - frameLeft;
+            var frameY = y - frameTop;
+            // Keep the real frame's pen-based softening where the same outline pixel survives in the tween.
+            if (sourceColors != null && (uint)frameX < frame.Width && (uint)frameY < frame.Height)
+            {
+                var sourceOffset = (frame.Y + frameY) * stride + frame.X + frameX;
+                var pen = m_data.SpritePens[sourceOffset];
+                if (IsOpaquePen(pen) && sourceColors[pen] == 0 && spritePalette[pen] == pixel.Color &&
+                    IsSilhouetteEdge(frame, frameX, frameY, sourceOffset))
+                {
+                    screen.BlendBlackPixel(offset, 125);
+                    continue;
+                }
+            }
+            screen.SetPixelAtOffset(offset, pixel.Color);
         }
     }
 

@@ -16,6 +16,7 @@ internal sealed class GameWindow : Window
     private readonly int[] m_frame = new int[ArcadeData.Width * ArcadeData.Height];
     private readonly CrtDisplay m_image = new();
     private bool m_displayKeyHeld;
+    private bool m_inbetweenKeyHeld;
     private readonly GameBackdrop m_backdrop = new();
     private readonly Cursor m_hiddenCursor = new(StandardCursorType.None);
     private WindowState m_windowedState;
@@ -51,6 +52,7 @@ internal sealed class GameWindow : Window
         {
             m_fullscreenKeyHeld = false;
             m_displayKeyHeld = false;
+            m_inbetweenKeyHeld = false;
             m_campaign.ClearInput();
         };
         Closed += (_, _) =>
@@ -72,6 +74,12 @@ internal sealed class GameWindow : Window
             if (!m_displayKeyHeld)
                 m_image.ToggleCrt();
             m_displayKeyHeld = true;
+        }
+        else if (e.Key == Key.F4)
+        {
+            if (!m_inbetweenKeyHeld)
+                InbetweenSprites.Enabled = !InbetweenSprites.Enabled;
+            m_inbetweenKeyHeld = true;
         }
         else if (e.Key == Key.Enter && (m_fullscreenKeyHeld || e.KeyModifiers == modifier))
         {
@@ -96,6 +104,8 @@ internal sealed class GameWindow : Window
     {
         if (e.Key == Key.F2)
             m_displayKeyHeld = false;
+        else if (e.Key == Key.F4)
+            m_inbetweenKeyHeld = false;
         else if (e.Key == Key.Enter && m_fullscreenKeyHeld)
             m_fullscreenKeyHeld = false;
         else if (!IsDisplayModifier(e.Key))
