@@ -123,22 +123,62 @@ public class InbetweenTests
         Assert.That(sprites.TryGet(animation, 0, out _), Is.False);
     }
 
-    [Test]
-    public void ReversePaletteUsesGameIndicesWithDuplicateColorsAndSkipsOtherPixels()
+    [TestCase(false, 1)]
+    [TestCase(true, 3)]
+    public void ReversePaletteSelectsTheMostUsedPenAcrossBothSourceFramesAndSkipsUnknownColors(bool hasSources, int expectedPen)
     {
-        Rgb[] palette = [new(0, 0, 0), new(42, 17, 99), new(42, 17, 99), new(27, 92, 156), new(11, 21, 31)];
-        byte[] pens = [4, 2, 1, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4];
-        var spritePalettes = new byte[HeroDefinition.All[0].Palette + 1][];
-        spritePalettes[HeroDefinition.All[0].Palette] = pens;
-        WriteAssets(m_folder, TestAddress, pixels:
+        var data = new ArcadeData(ArcadeData.AssetDirectory, 0);
+        data.Palette[1] = data.Palette[2] = new Rgb(42, 17, 99);
+        data.Palette[3] = new Rgb(27, 92, 156);
+        data.Palette[4] = new Rgb(11, 21, 31);
+        data.SpritePalette[HeroDefinition.All[0].Palette] = [4, 2, 1, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4];
+        if (hasSources)
+        {
+            data.Frames[0] = new SpriteFrame(0, 0, 5, 1, 0, 0);
+            data.Frames[1] = new SpriteFrame(5, 0, 5, 1, 0, 0);
+            byte[] atlas = [2, 2, 2, 3, 3, 1, 1, 1, 3, 3];
+            atlas.CopyTo(data.SpritePens, 0);
+            var step = data.Animations[s_axWalk][0];
+            data.Animations[TestAddress] = [step with { Frame = 0 }, step with { Frame = 1 }];
+        }
+        WriteAssets(m_folder, TestAddress, entries: """{ "afterStep": 1, "file": "pose.png" }""", pixels:
         [
             new(42, 17, 99), new(27, 92, 156), new(11, 21, 31), new(42, 17, 99, 0),
             new(250, 251, 252), new(27, 92, 156, 128)
         ]);
 
-        var sprites = InbetweenSprites.Load(palette, spritePalettes, m_folder);
+        var sprites = InbetweenSprites.Load(data, m_folder);
+        Assert.That(sprites.TryGet(TestAddress, 0, 1, out var tween), Is.True);
+        Assert.That(tween.Pixels, Is.EqualTo(new InbetweenSprites.TweenPixel[] { new(0, 0, (byte)expectedPen), new(1, 0, 4) }));
+        Assert.That(File.ReadLines(m_log).Count(line => line.EndsWith("inbetween: 2 pixels skipped (unknown colour)")), Is.EqualTo(1));
+    }
+
+    [Test]
+    public void AreaZeroTweenUsesAreaThreeSpritePalette()
+    {
+        var areaThree = new ArcadeData(ArcadeData.AssetDirectory, 3);
+        var palette = HeroDefinition.All[0].Palette;
+        var source = m_data.SpritePalette[palette];
+        var target = areaThree.SpritePalette[palette];
+        var pen = Enumerable.Range(1, 14)
+            .Where(p => source[p] != target[p])
+            .First(p => source[1..15].Count(index => ToColor(index) == ToColor(source[p])) == 1);
+        WriteAssets(m_folder, TestAddress, pixels: [ToColor(source[pen])]);
+        var sprites = Load(m_folder);
         Assert.That(sprites.TryGet(TestAddress, 0, 0, out var tween), Is.True);
-        Assert.That(tween.Pixels, Is.EqualTo(new InbetweenSprites.TweenPixel[] { new(0, 0, 2), new(1, 0, 3) }));
+        Assert.That(tween.Pixels.Single().Pen, Is.EqualTo(pen));
+
+        var game = GameWithTestStep(2, data: areaThree);
+        var hero = game.Hero;
+        hero.Facing = 1;
+        hero.Animation.Tick();
+        var screen = new PixelScreenData(ArcadeData.Width, ArcadeData.Height, areaThree.Palette);
+        new ArcadeRenderer(areaThree, sprites).Draw(screen, game, effects: false);
+
+        var point = game.ProjectView(hero.X, hero.Z, hero.Y);
+        var x = ArcadeRenderer.SnapSpriteCoordinate(point.X + CanvasLeft);
+        var y = ArcadeRenderer.SnapSpriteCoordinate(point.Y + CanvasTop);
+        Assert.That(screen.Pixels[y * screen.Width + x], Is.EqualTo(target[pen]));
     }
 
     [TestCase(1, 0)]
@@ -243,16 +283,17 @@ public class InbetweenTests
         }
     }
 
-    private Game GameWithTestStep(int duration, int flags = 0)
+    private Game GameWithTestStep(int duration, int flags = 0, ArcadeData data = null)
     {
-        var step = m_data.Animations[s_axWalk][0] with { Duration = duration, Dx = 6, Dy = -5, Flags = flags };
-        m_data.Animations[TestAddress] = [step];
-        var game = new Game(m_data, random: new Random(1));
+        data ??= m_data;
+        var step = data.Animations[s_axWalk][0] with { Duration = duration, Dx = 6, Dy = -5, Flags = flags };
+        data.Animations[TestAddress] = [step];
+        var game = new Game(data, random: new Random(1));
         game.Hero.Animation.Play(TestAddress);
         return game;
     }
 
-    private InbetweenSprites Load(params string[] directories) => InbetweenSprites.Load(m_data.Palette, m_data.SpritePalette, directories);
+    private InbetweenSprites Load(params string[] directories) => InbetweenSprites.Load(m_data, directories);
 
     private (byte First, byte Second) Ink()
     {

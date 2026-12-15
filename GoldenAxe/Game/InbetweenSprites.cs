@@ -3,46 +3,55 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
-using DTC.Core;
 using SkiaSharp;
 
 namespace GoldenAxe;
 
 internal sealed class InbetweenSprites
 {
-    private static readonly Lazy<Dictionary<(int Address, int Hero, int Step), SourceTween>> s_source =
-        new(() => LoadSource(DefaultDirectories()));
+    private static readonly Lazy<ArcadeData> s_areaZero = new(() => new ArcadeData(ArcadeData.AssetDirectory, 0));
+    private static readonly Lazy<InbetweenSprites> s_default = new(() => new(LoadSource(DefaultDirectories()), () => s_areaZero.Value));
     private static readonly JsonSerializerOptions s_json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private readonly Dictionary<(int Address, int Hero, int Step), Tween> m_tweens = new();
 
     internal static bool Enabled { get; set; } = true;
 
     internal sealed record Tween(int Left, int Top, int Width, TweenPixel[] Pixels);
-    internal readonly record struct TweenPixel(int X, int Y, byte Color);
+    internal readonly record struct TweenPixel(int X, int Y, byte Pen);
     private sealed record SourceTween(int Left, int Top, int Width, SKColor[] Pixels);
 
-    private InbetweenSprites(Dictionary<(int Address, int Hero, int Step), SourceTween> source, Rgb[] palette, byte[][] spritePalettes)
+    private InbetweenSprites(Dictionary<(int Address, int Hero, int Step), SourceTween> source, Func<ArcadeData> getAreaZero)
     {
-        var heroColors = new Dictionary<SKColor, byte>[HeroDefinition.All.Length];
+        if (source.Count == 0)
+            return;
+
+        var data = getAreaZero();
+        var skipped = 0;
         foreach (var (key, image) in source)
         {
-            var colors = heroColors[key.Hero] ??= ReversePalette(palette, spritePalettes[HeroDefinition.All[key.Hero].Palette]);
+            var colors = ReversePalette(data, key.Address, key.Hero, key.Step);
             var pixels = new List<TweenPixel>();
             for (var offset = 0; offset < image.Pixels.Length; offset++)
             {
                 var color = image.Pixels[offset];
-                if (color.Alpha == 255 && colors.TryGetValue(color, out var index))
-                    pixels.Add(new TweenPixel(offset % image.Width, offset / image.Width, index));
+                if (color.Alpha != 255)
+                    continue;
+                if (colors.TryGetValue(color, out var pen))
+                    pixels.Add(new TweenPixel(offset % image.Width, offset / image.Width, pen));
+                else
+                    skipped++;
             }
             if (pixels.Count != 0)
                 m_tweens.Add(key, new Tween(image.Left, image.Top, image.Width, pixels.ToArray()));
         }
+        if (skipped > 0)
+            InputTrace.Write($"inbetween: {skipped} pixels skipped (unknown colour)");
     }
 
-    internal static InbetweenSprites LoadDefault(ArcadeData data) => new(s_source.Value, data.Palette, data.SpritePalette);
+    internal static InbetweenSprites LoadDefault() => s_default.Value;
 
-    internal static InbetweenSprites Load(Rgb[] palette, byte[][] spritePalettes, params string[] directories) =>
-        new(LoadSource(directories), palette, spritePalettes);
+    internal static InbetweenSprites Load(ArcadeData areaZero, params string[] directories) =>
+        new(LoadSource(directories), () => areaZero);
 
     internal bool TryGet(int address, int hero, int stepIndex, out Tween tween) =>
         m_tweens.TryGetValue((address, hero, stepIndex), out tween);
@@ -56,16 +65,40 @@ internal sealed class InbetweenSprites
         return false;
     }
 
-    private static Dictionary<SKColor, byte> ReversePalette(Rgb[] palette, byte[] spritePalette)
+    private static Dictionary<SKColor, byte> ReversePalette(ArcadeData data, int address, int hero, int step)
     {
-        var colors = new Dictionary<SKColor, byte>();
-        for (var pen = 1; pen <= 14; pen++)
+        Span<int> counts = stackalloc int[16];
+        counts.Clear();
+        if (data.Animations.TryGetValue(address, out var steps) && step < steps.Length)
         {
-            var index = spritePalette[pen];
-            var color = palette[index];
-            colors.TryAdd(new SKColor(color.R, color.G, color.B), index);
+            CountFramePens(data, steps[step].Frame, counts);
+            CountFramePens(data, steps[(step + 1) % steps.Length].Frame, counts);
+        }
+
+        var spritePalette = data.SpritePalette[HeroDefinition.All[hero].Palette];
+        var colors = new Dictionary<SKColor, byte>();
+        for (byte pen = 1; pen <= 14; pen++)
+        {
+            var color = data.Palette[spritePalette[pen]];
+            var rgb = new SKColor(color.R, color.G, color.B);
+            if (!colors.TryGetValue(rgb, out var previous) || counts[pen] > counts[previous])
+                colors[rgb] = pen;
         }
         return colors;
+    }
+
+    private static void CountFramePens(ArcadeData data, int frameIndex, Span<int> counts)
+    {
+        if ((uint)frameIndex >= data.Frames.Length)
+            return;
+
+        var frame = data.Frames[frameIndex];
+        for (var y = 0; y < frame.Height; y++)
+        {
+            var offset = (frame.Y + y) * data.SpriteStride + frame.X;
+            for (var x = 0; x < frame.Width; x++)
+                counts[data.SpritePens[offset + x]]++;
+        }
     }
 
     private static IEnumerable<string> DefaultDirectories()

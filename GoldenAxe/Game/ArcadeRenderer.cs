@@ -63,7 +63,7 @@ internal sealed class ArcadeRenderer
     public ArcadeRenderer(ArcadeData data, InbetweenSprites inbetweens = null)
     {
         m_data = data;
-        m_inbetweens = inbetweens ?? InbetweenSprites.LoadDefault(data);
+        m_inbetweens = inbetweens ?? InbetweenSprites.LoadDefault();
         m_footprints = new PoseFootprint?[data.Frames.Length];
         m_sunShadows = new SunShadow[data.Frames.Length, 2];
         m_orange = Color(255, 136, 0);
@@ -1881,14 +1881,14 @@ internal sealed class ArcadeRenderer
             {
                 var sourceOffset = (frame.Y + frameY) * stride + frame.X + frameX;
                 var pen = m_data.SpritePens[sourceOffset];
-                if (IsOpaquePen(pen) && sourceColors[pen] == 0 && spritePalette[pen] == pixel.Color &&
+                if (pen == pixel.Pen && sourceColors[pen] == 0 &&
                     IsSilhouetteEdge(frame, frameX, frameY, sourceOffset))
                 {
                     screen.BlendBlackPixel(offset, 125);
                     continue;
                 }
             }
-            screen.SetPixelAtOffset(offset, pixel.Color);
+            screen.SetPixelAtOffset(offset, spritePalette[pixel.Pen]);
         }
     }
 
