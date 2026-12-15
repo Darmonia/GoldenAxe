@@ -91,10 +91,19 @@ public class LateJoinTests
     }
 
     // Pad A (player one) picks the hero and plays through the opening. Returns with a solo game in progress.
-    private void StartSoloGame(int hero = 0)
+    private void StartSoloGame(int hero = 0, Difficulty difficulty = Difficulty.Arcade)
     {
         Tap(PadA, Key.LeftCtrl);
         Assert.That(Selection, Is.Not.Null);
+        if (Selection.Difficulty != difficulty)
+        {
+            var key = difficulty == Difficulty.Easy ? Key.Up : Key.Down;
+            m_campaign.SetGamepadKey(PadA, key, true);
+            m_campaign.Update(1.0 / 60);
+            m_campaign.SetGamepadKey(PadA, key, false);
+            m_campaign.Update(1.0 / 60);
+        }
+        Assert.That(Selection.Difficulty, Is.EqualTo(difficulty));
         for (var turns = 0; Selection.Hero != hero && turns < 6; turns++)
         {
             m_campaign.SetGamepadKey(PadA, Key.Right, true);
@@ -392,13 +401,16 @@ public class LateJoinTests
         var saved = m_store.Load();
         Assert.That(saved, Is.Not.Null);
         Assert.That(saved!.Hero, Is.EqualTo(0));
-        Assert.That(saved.Partner, Is.EqualTo(Game.NewPartnerCheckpoint(2)));
+        Assert.That(saved.Partner, Is.EqualTo(Game.NewPartnerCheckpoint(2, Difficulty.Arcade)));
     }
 
-    [Test]
-    public void JoiningInTheCampBringsPlayerTwoIntoTheNextStageWithoutTouchingTheSoloCamp()
+    [TestCase(0, 48)]
+    [TestCase(1, 36)]
+    [TestCase(2, 36)]
+    public void JoiningInTheCampBringsPlayerTwoIntoTheNextStageWithoutTouchingTheSoloCamp(int level, int health)
     {
-        StartSoloGame(0);
+        var difficulty = (Difficulty)level;
+        StartSoloGame(0, difficulty);
         var game = Game;
         typeof(Game).GetProperty(nameof(Game.Complete))!.SetValue(game, true);
         game.StartCamp();
@@ -411,6 +423,7 @@ public class LateJoinTests
         Assert.That(Field<int?>("m_pendingPartner"), Is.EqualTo(1));
         Assert.That(m_campaign.Notice, Is.EqualTo("PLAYER 2 JOINS NEXT STAGE"));
         Assert.That(game.IsCamp, Is.True);
+        var first = game.CreateCheckpoint();
 
         // The camp ends: the next stage starts with both players.
         typeof(Campaign).GetMethod("FinishMap", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(m_campaign, null);
@@ -419,6 +432,17 @@ public class LateJoinTests
         Assert.That(Game.Players.Select(p => Array.IndexOf(HeroDefinition.All, p.Character)), Is.EqualTo(new[] { 0, 1 }));
         Assert.That(Game.AreaIndex, Is.EqualTo(1));
         Assert.That(Field<int?>("m_pendingPartner"), Is.Null);
+        var expected = new AreaCheckpoint(1, first.Hero, first.Health, first.Lives, first.Potions, difficulty)
+        {
+            Partner = new PlayerCheckpoint(1, health, Game.StartingLives, 1)
+        };
+        Assert.That(Game.Players[1].Hero.Health, Is.EqualTo(health));
+        Assert.That(Game.CreateCheckpoint(), Is.EqualTo(expected));
+
+        Tap(PadA, Key.F5);
+        Assert.That(m_store.Load(), Is.EqualTo(expected));
+        Tap(PadA, Key.F9);
+        Assert.That(Game.CreateCheckpoint(), Is.EqualTo(expected));
     }
 
     [TestCase(0, 48)]

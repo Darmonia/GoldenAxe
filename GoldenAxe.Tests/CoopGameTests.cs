@@ -173,6 +173,35 @@ public class CoopGameTests
     }
 
     [Test]
+    public void SimultaneousMagicKeepsTheFirstSpellAndTheOtherPlayersPotions()
+    {
+        var game = NewCoop();
+        var (p1, p2) = (game.Players[0], game.Players[1]);
+        p1.Potions = 3;
+        p2.Potions = 1;
+        var firstEffects = m_areas[0].Magic[p1.Character.MagicKey][p1.Potions - 1];
+        var magic = new GameInput(Magic: true);
+
+        Tick(game, first: magic, second: magic);
+
+        Assert.That(game.MagicTick, Is.Zero);
+        Assert.That(game.MagicCaster, Is.SameAs(p1));
+        Assert.That(game.ActiveMagicEffects, Is.SameAs(firstEffects));
+        Assert.That(game.MagicLevel, Is.EqualTo(2));
+        Assert.That(p1.Potions, Is.Zero);
+        Assert.That(p1.Hero.State, Is.EqualTo(FighterState.Magic));
+        Assert.That(p2.Potions, Is.EqualTo(1));
+        Assert.That(p2.Hero.State, Is.Not.EqualTo(FighterState.Magic));
+
+        Tick(game, count: game.MagicDuration);
+        Assert.That(game.MagicTick, Is.EqualTo(-1));
+        Assert.That(p1.Hero.State, Is.EqualTo(FighterState.Idle));
+        Tick(game, second: magic);
+        Assert.That(game.MagicCaster, Is.SameAs(p2));
+        Assert.That(p2.Potions, Is.Zero);
+    }
+
+    [Test]
     public void PlayerWithoutPotionsCannotCast()
     {
         var game = NewCoop();

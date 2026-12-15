@@ -279,12 +279,12 @@ internal sealed class Game
     {
         var checkpoint = CreateCheckpoint();
         if (partnerHero is { } hero && checkpoint.Partner == null && hero != checkpoint.Hero)
-            checkpoint = checkpoint with { Partner = NewPartnerCheckpoint(hero) };
+            checkpoint = checkpoint with { Partner = NewPartnerCheckpoint(hero, checkpoint.Difficulty) };
         return StartFrom(checkpoint, nextArea, m_random);
     }
 
     /// <summary>What a second player carries when joining: full health, all lives, one potion.</summary>
-    internal static PlayerCheckpoint NewPartnerCheckpoint(int hero, Difficulty difficulty = Difficulty.Arcade) => new(hero, HealthLimitFor(difficulty), StartingLives, 1);
+    internal static PlayerCheckpoint NewPartnerCheckpoint(int hero, Difficulty difficulty) => new(hero, HealthLimitFor(difficulty), StartingLives, 1);
 
     /// <summary>
     /// Null when a second player may enter this game right now; otherwise a short reason why not.
@@ -2017,7 +2017,7 @@ internal sealed class Game
 
     private bool TryCastMagic(Player player, GameInput input)
     {
-        if (IsCamp || !input.Magic || player.Potions == 0 || !player.IsAlive)
+        if (MagicTick >= 0 || IsCamp || !input.Magic || player.Potions == 0 || !player.IsAlive)
             return false;
 
         m_caster = player;
